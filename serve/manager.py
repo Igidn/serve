@@ -384,10 +384,22 @@ class ModelManager:
         """
         started = now()
         url = f"http://127.0.0.1:{self.cfg.engine_port}/v1/chat/completions"
+        # A 1-token warmup only pays for graph capture. On DFlash2 at 131k the
+        # first real long request is several times slower than the second
+        # (4.2 vs 14.8 tps in the follow-up) because the drafter's kernels and
+        # KV are cold, so generate a few tokens here instead.
         payload = {
             "model": spec.key,
-            "messages": [{"role": "user", "content": "hi"}],
-            "max_tokens": 1,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        "Write a Python function that returns the nth Fibonacci "
+                        "number, with a short explanation."
+                    ),
+                }
+            ],
+            "max_tokens": 16,
             "temperature": 0,
             "chat_template_kwargs": {"enable_thinking": False},
         }
