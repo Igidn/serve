@@ -181,6 +181,11 @@ PRESETS: tuple[ModelSpec, ...] = (
             "48",
             "--spec-ngram-mod-n-max",
             "64",
+            # n-gram speculation is greedy-only: at the server's default 0.8
+            # every 64-token draft is rejected. Greedy matches the target's
+            # argmax and is lossless for this drafter.
+            "--temp",
+            "0",
         ],
         notes=(
             "Same uncensored IQ3_M weights as the DFlash2 preset, but tensor-split "
