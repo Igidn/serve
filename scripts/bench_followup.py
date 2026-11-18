@@ -100,6 +100,11 @@ def summarize(results):
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--patched",
+        action="store_true",
+        help="only run the DFlash2 + tensor + pinned-drafter matrix",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -174,6 +179,18 @@ def main() -> None:
         except Exception:
             log.warning("summary failed: %s", traceback.format_exc()[-1000:])
 
+    def finalize():
+        results["meta"] = {
+            **results.get("meta", {}),
+            "finished_at": time.time(),
+            "total_seconds": round(time.time() - started, 1),
+        }
+        RESULTS.write_text(json.dumps(results, indent=2))
+        summary = summarize(results)
+        (RESULTS.parent / "followup-summary.md").write_text(summary)
+        print("\n" + summary, flush=True)
+        print(f"\nwrote {RESULTS}", flush=True)
+
     catalog, dflash, dflash_source, dflash_draft = asyncio.run(prepare_dflash())
     results["meta"]["prepared_at"] = time.time()
 
@@ -187,6 +204,48 @@ def main() -> None:
         "--spec-draft-ngl",
         "999",
     ]
+
+    # Patching llama.cpp should make the drafter load with layer split instead of
+    # inheriting the target's tensor split. Test both pinned devices, then the
+    # winner at 131k.
+    if args.patched:
+        patched_dev = None
+        for dev in ("CUDA1", "CUDA0"):
+            tag = dev.lower()
+            stage(
+                f"patched_dflash_tensor_draft_{tag}",
+                lambda dev=dev, tag=tag: bk.server_test(
+                    cfg,
+                    dflash,
+                    dflash_source,
+                    dflash_draft,
+                    "tensor",
+                    f"patched_dflash_tensor_draft_{tag}",
+                    dflash_args + ["--spec-draft-device", dev],
+                    max_model_len=32768,
+                ),
+            )
+            value = results.get(f"patched_dflash_tensor_draft_{tag}", {}).get("value")
+            if isinstance(value, dict) and "error" not in value:
+                patched_dev = dev
+                break
+        if patched_dev:
+            tag = patched_dev.lower()
+            stage(
+                f"patched_dflash_tensor_draft_{tag}_131k",
+                lambda dev=patched_dev, tag=tag: bk.server_test(
+                    cfg,
+                    dflash,
+                    dflash_source,
+                    dflash_draft,
+                    "tensor",
+                    f"patched_dflash_tensor_draft_{tag}_131k",
+                    dflash_args + ["--spec-draft-device", dev],
+                    max_model_len=131072,
+                ),
+            )
+        finalize()
+        return
 
     # 1. Current uncensored path at 131k. Layer mode can auto-fit; report the
     # actual n_ctx_slot so we know whether 131072 survived.
@@ -275,16 +334,7 @@ def main() -> None:
         ),
     )
 
-    results["meta"] = {
-        **results.get("meta", {}),
-        "finished_at": time.time(),
-        "total_seconds": round(time.time() - started, 1),
-    }
-    RESULTS.write_text(json.dumps(results, indent=2))
-    summary = summarize(results)
-    (RESULTS.parent / "followup-summary.md").write_text(summary)
-    print("\n" + summary, flush=True)
-    print(f"\nwrote {RESULTS}", flush=True)
+    finalize()
 
 
 if __name__ == "__main__":
