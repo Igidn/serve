@@ -69,7 +69,7 @@ The kernel clones this repo at `/kaggle/working/serve`, installs the Python
 dependencies, and runs `python -m serve.main`. It automatically:
 
 1. installs the pinned llama.cpp CUDA build,
-2. downloads `orcarouter/Qwen3.8-27B-Uncensored-GGUF` (`IQ3_M` + `mmproj`),
+2. downloads `dancinlab/Qwen3.8-27B-Uncensored-GGUF` (`IQ3_M` + `mmproj`),
 3. starts `llama-server` on `127.0.0.1:8001` with both T4s and no
    speculative decoding,
 4. warms the model once,
@@ -77,9 +77,9 @@ dependencies, and runs `python -m serve.main`. It automatically:
 
 The default model is the abliterated (refusal-removed) Qwen3.8 27B build,
 published for red-teaming and refusal research. It will comply with requests
-the base model refuses, so put your own moderation in front of it. The repo is
-gated: accept its conditions on Hugging Face and set the `HUGGINGFACE_TOKEN`
-Kaggle secret or the download fails with 401.
+the base model refuses, so put your own moderation in front of it. This repo
+is an ungated mirror of the orcarouter build — both files are byte-identical
+(same SHA256) — so no `HUGGINGFACE_TOKEN` or gate acceptance is needed.
 
 `SERVE_MODEL=qwen3.8-27b-mtp` swaps step 2–3 for the original
 `ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF` `-mtp` build, which serves the model's

@@ -95,7 +95,7 @@ PRESETS: tuple[ModelSpec, ...] = (
     ModelSpec(
         key="qwen3.8-27b-gguf",
         label="Qwen3.8 27B Uncensored (IQ3_M)",
-        repo="orcarouter/Qwen3.8-27B-Uncensored-GGUF",
+        repo="dancinlab/Qwen3.8-27B-Uncensored-GGUF",
         kind="chat",
         engine="llamacpp",
         size_gb=13.7,
@@ -123,10 +123,10 @@ PRESETS: tuple[ModelSpec, ...] = (
             "working disk. Drafting is off, so decode is the plain ~11 tps "
             "baseline on two T4s rather than the ~20 tps a drafter reached; "
             "add --spec-type back and tune it with the SERVE_SPEC_* knobs if "
-            "you want to A/B one. Vision works through the mmproj. The repo is "
-            "gated: accept its conditions on Hugging Face and set "
-            "HUGGINGFACE_TOKEN (a Kaggle secret) or the download fails with "
-            "401. Chat template "
+            "you want to A/B one. Vision works through the mmproj. This repo "
+            "is an ungated mirror of the orcarouter build: both files are "
+            "byte-identical (same SHA256), so no HF token or gate acceptance "
+            "is needed. Chat template "
             "and tool calls come from the GGUF metadata via --jinja; the KV "
             "cache is f16 so a 128k context fits."
         ),
