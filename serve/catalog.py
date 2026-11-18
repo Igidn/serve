@@ -154,6 +154,47 @@ PRESETS: tuple[ModelSpec, ...] = (
         ),
     ),
     ModelSpec(
+        key="qwen3.8-27b-ngram",
+        label="Qwen3.8 27B Uncensored (IQ3_M + n-gram tensor)",
+        repo="dancinlab/Qwen3.8-27B-Uncensored-GGUF",
+        kind="chat",
+        engine="llamacpp",
+        size_gb=13.7,
+        min_vram_gb=24.0,
+        tensor_parallel=2,
+        # Tensor split uses both T4s' bandwidth. n-gram speculation needs no
+        # drafter model and no target hidden states, so unlike DFlash2 it
+        # survives tensor split.
+        split_mode="tensor",
+        dtype=None,
+        max_model_len=131072,
+        files=[
+            "Qwen3.8-27B-Uncensored-IQ3_M.gguf",
+            "mmproj-Qwen3.8-27B-Uncensored-f16.gguf",
+        ],
+        extra_args=[
+            "--spec-type",
+            "ngram-mod",
+            # n_max=64 drafts long spans; the n-gram cache is populated from
+            # the prompt/history and persists across requests on the same slot.
+            "--spec-ngram-mod-n-min",
+            "48",
+            "--spec-ngram-mod-n-max",
+            "64",
+        ],
+        notes=(
+            "Same uncensored IQ3_M weights as the DFlash2 preset, but tensor-split "
+            "across both T4s and drafted by llama.cpp's n-gram cache instead of a "
+            "separate drafter. n-gram speculation needs no drafter model and no "
+            "target hidden states, so it survives tensor split where DFlash2 "
+            "cannot. The n-gram cache persists across requests on the same slot: a "
+            "repeated or resumed agent transcript drafts long spans after the first "
+            "pass. Measured at temperature 0: ~79 tps on a warm 15k prompt at 32k "
+            "and ~56 tps at 131k, vs ~14 tps for DFlash2 + layer. Lossless: the "
+            "target verifies every drafted token."
+        ),
+    ),
+    ModelSpec(
         key="qwen3.8-27b-mtp",
         label="Qwen3.8 27B (GSQ-RCO IQ3_S + native MTP)",
         repo="ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF",
