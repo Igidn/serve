@@ -13,7 +13,7 @@ pi agent harness ── HTTP ──▶ 192.168.1.142:8080   (Pi, local network)
                                     │
                              llama-server :8001
                                     │
-                         Qwen3.8 27B GGUF (IQ3_S · DFlash2)
+                         Qwen3.8 27B Uncensored GGUF (IQ3_M)
 ```
 
 The Kaggle kernel has no public port and no dashboard. On boot it installs
@@ -69,20 +69,22 @@ The kernel clones this repo at `/kaggle/working/serve`, installs the Python
 dependencies, and runs `python -m serve.main`. It automatically:
 
 1. installs the pinned llama.cpp CUDA build,
-2. downloads `ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF` (`IQ3_S` + `mmproj`)
-   and the 1.9B DFlash2 drafter from `z-lab/Qwen3.8-27B-DFlash2-GGUF`,
-3. starts `llama-server` on `127.0.0.1:8001` with both T4s and drafting
-   through DFlash2 (`--spec-type draft-dflash`), sampling the draft
-   probabilistically so rejection sampling can accept what greedy drafting
-   misses at the server's default temperature,
+2. downloads `orcarouter/Qwen3.8-27B-Uncensored-GGUF` (`IQ3_M` + `mmproj`),
+3. starts `llama-server` on `127.0.0.1:8001` with both T4s and no
+   speculative decoding,
 4. warms the model once,
 5. connects to the Pi relay and starts serving.
 
-`SERVE_MODEL=qwen3.8-27b-mtp` swaps step 2–3 for the `-mtp` build of the same
-weights. That serves the model's native MTP head with `--split-mode tensor`,
-which DFlash2 cannot use because its drafter shares `output.weight` with the
-target. The two presets use different ~12 GB downloads, so unload and delete
-one before switching.
+The default model is the abliterated (refusal-removed) Qwen3.8 27B build,
+published for red-teaming and refusal research. It will comply with requests
+the base model refuses, so put your own moderation in front of it. The repo is
+gated: accept its conditions on Hugging Face and set the `HUGGINGFACE_TOKEN`
+Kaggle secret or the download fails with 401.
+
+`SERVE_MODEL=qwen3.8-27b-mtp` swaps step 2–3 for the original
+`ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF` `-mtp` build, which serves the model's
+native MTP head with `--split-mode tensor`. The two presets use different
+repos and ~12–13 GB downloads, so unload and delete one before switching.
 
 No dataset is attached and no model needs to be uploaded to Kaggle. After an
 idle timeout it tears down the engine and ends the run so GPU time stops.
@@ -120,9 +122,11 @@ preset's `llama-server` flags, which is how the speculative settings get A/B'd
 on the Kaggle node without a code push. Acceptable values are the ones
 `llama-server` takes: `SERVE_SPEC_SAMPLING` is `greedy` or `probabilistic`,
 `SERVE_SPLIT_MODE` is `layer`, `tensor`, `row` or `none`. `SERVE_TENSOR_SPLIT`
-is a comma list such as `1,1`. Watch the per-request `draft acceptance` and
-`mean len` lines in `engine.log`; DFlash2 is only worth keeping above roughly
-40% acceptance.
+is a comma list such as `1,1`. The default preset has drafting off, so the
+`SERVE_SPEC_*` knobs only matter once a preset enables a drafter (for example
+`SERVE_MODEL=qwen3.8-27b-mtp`). When one is on, watch the per-request
+`draft acceptance` and `mean len` lines in `engine.log`; a drafter is only
+worth keeping above roughly 40% acceptance.
 
 ## Layout
 

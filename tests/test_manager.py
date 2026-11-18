@@ -4,7 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from serve.catalog import Catalog
+from serve.catalog import Catalog, ModelSpec
 from serve.manager import ModelManager
 
 
@@ -65,7 +65,15 @@ def test_drafter_downloads_into_a_subdirectory(cfg, monkeypatch) -> None:
     manager = ModelManager(
         cfg, Catalog(cfg.custom_models_file), FakeRuntime(), logging.getLogger("test")
     )
-    spec = Catalog(cfg.custom_models_file).get("qwen3.8-27b-gguf")
+    spec = ModelSpec(
+        key="drafter-test",
+        label="Drafter test",
+        repo="owner/target",
+        kind="chat",
+        engine="llamacpp",
+        draft_repo="owner/drafter",
+        draft_files=["drafter.gguf"],
+    )
 
     asyncio.run(manager._ensure_draft(spec))
     asyncio.run(manager._ensure_draft(spec))  # already there: no second fetch

@@ -31,8 +31,9 @@ class ModelSpec:
     tensor_parallel: int = 1
     # llama.cpp multi-GPU strategy. "layer" pipelines layers (lowest PCIe
     # traffic, but every token still visits both cards); "tensor" splits each
-    # weight and runs the cards in parallel. DFlash's shared output.weight
-    # cannot be tensor-split in this build, so only use "tensor" with MTP.
+    # weight and runs the cards in parallel. A separate drafter that shares
+    # output.weight cannot be tensor-split in this build, so only use
+    # "tensor" with MTP.
     split_mode: str = "layer"
     dtype: str | None = "float16"
     max_model_len: int | None = None
@@ -93,71 +94,41 @@ def _t4_chat(**kwargs) -> ModelSpec:
 PRESETS: tuple[ModelSpec, ...] = (
     ModelSpec(
         key="qwen3.8-27b-gguf",
-        label="Qwen3.8 27B (GSQ-RCO IQ3_S + DFlash2)",
-        repo="ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF",
+        label="Qwen3.8 27B Uncensored (IQ3_M)",
+        repo="orcarouter/Qwen3.8-27B-Uncensored-GGUF",
         kind="chat",
         engine="llamacpp",
-        size_gb=13.9,
+        size_gb=13.7,
         min_vram_gb=24.0,
         tensor_parallel=2,
         dtype=None,
         max_model_len=131072,
-        # The repo carries four tiers; IQ3_S is 3.50 bpw (the "3.5" build) and
-        # the one its card calls task-lossless. 12.7 GB with the projector
-        # leaves room in the 20 GB working disk that the 16.6 GiB dense Q4_K_M
-        # only just fit.
+        # IQ3_M is the imatrix 3-bit quant (~3.7 bpw) at 12.8 GB; with the
+        # BF16 projector the set is 13.7 GB, which fits the 20 GB working disk
+        # with room for the KV cache. IQ3_XXS (11.6 GB) is the smaller 3-bit.
         files=[
-            "Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf",
-            "mmproj-Qwen3.8-27B-BF16.gguf",
+            "Qwen3.8-27B-Uncensored-IQ3_M.gguf",
+            "mmproj-Qwen3.8-27B-Uncensored-f16.gguf",
         ],
-        # A separate 1.9B block-diffusion drafter (DFlash2) beats DSpark on
-        # this stack: ~20 tps vs ~11 tps baseline on two T4s, at ~0.7 draft
-        # acceptance with block size 4.
-        draft_repo="z-lab/Qwen3.8-27B-DFlash2-GGUF",
-        draft_files=["Qwen3.8-27B-DFlash2-Q4_K_M.gguf"],
-        extra_args=[
-            "--spec-type",
-            "draft-dflash",
-            # Draft block size 4: the sweet spot on two T4s. Longer blocks (7)
-            # draft more per pass but accept fewer, so short blocks net higher
-            # decode throughput; llama.cpp clamps n_max to the draft's trained
-            # block size (8 here), so 4 is safe.
-            "--spec-draft-n-max",
-            "4",
-            # The target samples at the server default temperature (0.8) while
-            # greedy drafting takes the drafter's argmax. Rejection sampling
-            # against the target's distribution recovers the acceptance that
-            # greedy loses on prose, and stays exactly lossless. At temp 0
-            # (warmup) llama.cpp keeps drafting greedily.
-            "--spec-draft-sampling",
-            "probabilistic",
-            # Both sides must be on the GPUs. A draft left on CPU cannot keep
-            # up with a 27B target and the speedup disappears.
-            "--spec-draft-ngl",
-            "999",
-        ],
+        # No drafter: this preset serves the target alone. There is no
+        # --spec-type and no second repo to download; the SERVE_SPEC_* knobs
+        # can still add flags back for A/B testing.
         notes=(
-            "llama.cpp instead of vLLM. GSQ-RCO is per-tensor mixed precision: "
-            "at 3.50 bpw it reproduces the BF16 model on AIME25 and "
-            "LiveCodeBench v6, and the target plus projector is 12.7 GB, which "
-            "is 4.8 GB less than the UD Q4_K_M it replaces. Speed comes from "
-            "DFlash2, a 1.9B block-diffusion drafter converted for llama.cpp: "
-            "on two T4s it raises decode from ~11 tps baseline to ~20 tps "
-            "(~1.85x) with ~0.7 draft acceptance at block size 4, best on "
-            "math/code and acceptable on prose. The drafter adds ~1.1 GB of "
-            "weights, so the whole set is 13.9 GB and there is still disk "
-            "headroom; watch VRAM and the acceptance rate in the engine log, "
-            "and drop the --spec flags if acceptance falls below ~40%, where "
-            "drafting costs more than it saves. Because the harness leaves the "
-            "temperature at the server default, the draft samples "
-            "probabilistically and the target verifies by rejection: that is "
-            "free on quality and accepts more than an argmax draft would. If "
-            "acceptance on long agent transcripts stays low, the MTP preset "
-            "(SERVE_MODEL=qwen3.8-27b-mtp) trades the separate drafter for the "
-            "model's own head and can tensor-split both T4s. Vision still "
-            "works: the mmproj is the BF16 projector from the same repo. Chat "
-            "template and tool calls come from the GGUF metadata via --jinja; "
-            "the KV cache is f16 so a 128k context fits."
+            "llama.cpp instead of vLLM. This is the abliterated "
+            "(refusal-removed) build of Qwen3.8 27B, published for "
+            "red-teaming and refusal research: it complies with requests the "
+            "base model refuses, so put your own moderation in front of it. "
+            "IQ3_M is the imatrix 3-bit quant (~3.7 bpw): 12.8 GB of weights "
+            "plus the 0.9 GB BF16 mmproj is 13.7 GB, which fits the 20 GB "
+            "working disk. Drafting is off, so decode is the plain ~11 tps "
+            "baseline on two T4s rather than the ~20 tps a drafter reached; "
+            "add --spec-type back and tune it with the SERVE_SPEC_* knobs if "
+            "you want to A/B one. Vision works through the mmproj. The repo is "
+            "gated: accept its conditions on Hugging Face and set "
+            "HUGGINGFACE_TOKEN (a Kaggle secret) or the download fails with "
+            "401. Chat template "
+            "and tool calls come from the GGUF metadata via --jinja; the KV "
+            "cache is f16 so a 128k context fits."
         ),
     ),
     ModelSpec(
@@ -171,8 +142,8 @@ PRESETS: tuple[ModelSpec, ...] = (
         tensor_parallel=2,
         # Tensor split keeps both cards busy on every token instead of
         # relaying the activations card-to-card layer by layer. MTP needs no
-        # separate draft weights, so unlike DFlash there is nothing to break
-        # the split on.
+        # separate draft weights, so unlike a separate drafter there is
+        # nothing to break the split on.
         split_mode="tensor",
         dtype=None,
         max_model_len=131072,
@@ -192,19 +163,19 @@ PRESETS: tuple[ModelSpec, ...] = (
             "2",
         ],
         notes=(
-            "Alternative to the DFlash2 preset, selected with "
-            "SERVE_MODEL=qwen3.8-27b-mtp. It serves the same task-lossless "
-            "IQ3_S weights from the same repo, but through the model's native "
-            "MTP head instead of a separate 1.9B drafter. Because MTP lives in "
-            "the target context, the two T4s can use --split-mode tensor, "
-            "which is not possible with DFlash2 (it shares output.weight and "
-            "the split fails). Reported results on two consumer cards put MTP "
-            "with tensor split well above DFlash with layer split; on the T4s "
-            "the gain is unmeasured, so A/B it against the default preset. "
-            "The -mtp file is a different 12.2 GB download, so delete the "
-            "other preset's files first: both do not fit the 20 GB working "
-            "disk together. Tune --spec-draft-n-max and the sampling mode "
-            "with the SERVE_SPEC_* variables without editing this file."
+            "Optional alternative, selected with SERVE_MODEL=qwen3.8-27b-mtp. "
+            "It serves the original task-lossless GSQ-RCO IQ3_S weights from "
+            "ISTA-DASLab, but through the model's native MTP head instead of "
+            "plain decoding. Because MTP lives in the target context, the two "
+            "T4s can use --split-mode tensor, which a separate drafter that "
+            "shares output.weight cannot. Reported results on two consumer "
+            "cards put MTP with tensor split well above a separate drafter "
+            "with layer split; on the T4s the gain is unmeasured, so A/B it "
+            "against the default preset. The -mtp file is a different 12.2 GB "
+            "download from a different repo, so delete the other preset's "
+            "files first: both do not fit the 20 GB working disk together. "
+            "Tune --spec-draft-n-max and the sampling mode with the "
+            "SERVE_SPEC_* variables without editing this file."
         ),
     ),
     _t4_chat(
