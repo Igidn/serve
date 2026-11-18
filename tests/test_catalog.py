@@ -157,7 +157,8 @@ def test_mtp_preset_uses_the_native_head_and_tensor_split(tmp_path) -> None:
     assert "--model-draft" not in argv
     assert argv[argv.index("--split-mode") + 1] == "tensor"
     assert argv[argv.index("--tensor-split") + 1] == "1,1"
-    assert argv[argv.index("--ctx-size") + 1] == "131072"
+    # Tensor split cannot auto-fit, so the MTP preset caps at the tested 32k.
+    assert argv[argv.index("--ctx-size") + 1] == "32768"
 
 
 def test_spec_env_overrides_replace_preset_flags(monkeypatch, tmp_path) -> None:

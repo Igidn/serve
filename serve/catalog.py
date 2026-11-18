@@ -168,7 +168,10 @@ PRESETS: tuple[ModelSpec, ...] = (
         # nothing to break the split on.
         split_mode="tensor",
         dtype=None,
-        max_model_len=131072,
+        # Tensor split cannot auto-fit: llama_params_fit is not implemented for
+        # SPLIT_MODE_TENSOR, so 131072 would try to allocate the full KV cache
+        # and OOM on 2x T4. 32768 is the tested working value.
+        max_model_len=32768,
         # The "-mtp" build is the same IQ3_S weights plus the model's own
         # 0.35 GB Multi-Token Prediction head. llama.cpp reads that head from
         # the target file itself, so there is no drafter download.
@@ -493,6 +496,11 @@ _SPEC_ENV = {
     "SERVE_SPEC_N_MIN": "--spec-draft-n-min",
     "SERVE_SPEC_P_MIN": "--spec-draft-p-min",
     "SERVE_SPEC_SAMPLING": "--spec-draft-sampling",
+    # Pin the drafter to one GPU. DFlash2 + tensor split crashes in the draft's
+    # can_seq_rm graph with "GGML_ASSERT(src_ss[0].axis != SPLIT_AXIS_0)";
+    # running the 1.1 GB drafter on a single card avoids the split graph while
+    # the target stays tensor-split. Values are device names, e.g. CUDA0/CUDA1.
+    "SERVE_SPEC_DRAFT_DEVICE": "--spec-draft-device",
     "SERVE_SPLIT_MODE": "--split-mode",
     "SERVE_TENSOR_SPLIT": "--tensor-split",
 }
