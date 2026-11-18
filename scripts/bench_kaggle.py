@@ -303,6 +303,7 @@ def server_test(
     extra_args,
     cache_reuse=0,
     p2p=True,
+    max_model_len=32768,
 ):
     from serve.catalog import build_argv
     from serve import llamacpp
@@ -310,7 +311,7 @@ def server_test(
     tuned = dataclasses.replace(
         spec,
         split_mode=split_mode,
-        max_model_len=32768,
+        max_model_len=max_model_len,
         extra_args=list(extra_args),
     )
     argv = build_argv(tuned, source, PORT, state_dir=cfg.state_dir, draft=draft)
@@ -339,6 +340,7 @@ def server_test(
                 extra_args,
                 cache_reuse,
                 p2p=False,
+                max_model_len=max_model_len,
             )
         return {
             "tag": tag,

@@ -168,10 +168,10 @@ PRESETS: tuple[ModelSpec, ...] = (
         # nothing to break the split on.
         split_mode="tensor",
         dtype=None,
-        # Tensor split cannot auto-fit: llama_params_fit is not implemented for
-        # SPLIT_MODE_TENSOR, so 131072 would try to allocate the full KV cache
-        # and OOM on 2x T4. 32768 is the tested working value.
-        max_model_len=32768,
+        # 131k with f16 KV is split across both T4s, so it can fit even though
+        # tensor split cannot auto-fit. Verify on the node; the 64k llama-bench
+        # OOM was a single-GPU artifact of the old -ts comma delimiter.
+        max_model_len=131072,
         # The "-mtp" build is the same IQ3_S weights plus the model's own
         # 0.35 GB Multi-Token Prediction head. llama.cpp reads that head from
         # the target file itself, so there is no drafter download.
