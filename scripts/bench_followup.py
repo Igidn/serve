@@ -105,6 +105,11 @@ def main() -> None:
         action="store_true",
         help="only run the DFlash2 + tensor + pinned-drafter matrix",
     )
+    parser.add_argument(
+        "--ngram",
+        action="store_true",
+        help="test n-gram speculation + tensor split (no drafter model)",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -204,6 +209,62 @@ def main() -> None:
         "--spec-draft-ngl",
         "999",
     ]
+
+    # n-gram speculation needs no drafter model and no target hidden states, so
+    # it should work with tensor split. The DFlash2 spec's draft_repo is
+    # cleared so build_argv does not pass --model-draft.
+    if args.ngram:
+        ngram_spec = dataclasses.replace(dflash, draft_repo="")
+        for n_max, n_min in ((16, 1), (64, 48)):
+            extra = [
+                "--spec-type",
+                "ngram-mod",
+                "--spec-ngram-mod-n-min",
+                str(n_min),
+                "--spec-ngram-mod-n-max",
+                str(n_max),
+            ]
+            stage(
+                f"ngram_mod_tensor_nmax{n_max}_32k",
+                lambda extra=extra, n_max=n_max: bk.server_test(
+                    cfg,
+                    ngram_spec,
+                    dflash_source,
+                    None,
+                    "tensor",
+                    f"ngram_mod_tensor_nmax{n_max}_32k",
+                    extra,
+                    max_model_len=32768,
+                ),
+            )
+        stage(
+            "ngram_mapk_tensor_32k",
+            lambda: bk.server_test(
+                cfg,
+                ngram_spec,
+                dflash_source,
+                None,
+                "tensor",
+                "ngram_mapk_tensor_32k",
+                ["--spec-type", "ngram-map-k"],
+                max_model_len=32768,
+            ),
+        )
+        stage(
+            "ngram_mod_tensor_nmax16_131k",
+            lambda: bk.server_test(
+                cfg,
+                ngram_spec,
+                dflash_source,
+                None,
+                "tensor",
+                "ngram_mod_tensor_nmax16_131k",
+                ["--spec-type", "ngram-mod", "--spec-ngram-mod-n-min", "1", "--spec-ngram-mod-n-max", "16"],
+                max_model_len=131072,
+            ),
+        )
+        finalize()
+        return
 
     # Patching llama.cpp should make the drafter load with layer split instead of
     # inheriting the target's tensor split. Test both pinned devices, then the
