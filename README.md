@@ -13,7 +13,7 @@ pi agent harness ── HTTP ──▶ 192.168.1.142:8080   (Pi, local network)
                                     │
                              llama-server :8001
                                     │
-                         Qwen3.8 27B Uncensored GGUF (IQ3_M)
+                         Qwen3.8 27B Uncensored GGUF (IQ3_M + DFlash2)
 ```
 
 The Kaggle kernel has no public port and no dashboard. On boot it installs
@@ -69,9 +69,12 @@ The kernel clones this repo at `/kaggle/working/serve`, installs the Python
 dependencies, and runs `python -m serve.main`. It automatically:
 
 1. installs the pinned llama.cpp CUDA build,
-2. downloads `dancinlab/Qwen3.8-27B-Uncensored-GGUF` (`IQ3_M` + `mmproj`),
-3. starts `llama-server` on `127.0.0.1:8001` with both T4s and no
-   speculative decoding,
+2. downloads `dancinlab/Qwen3.8-27B-Uncensored-GGUF` (`IQ3_M` + `mmproj`)
+   and the 1.1 GB DFlash2 drafter from `z-lab/Qwen3.8-27B-DFlash2-GGUF`,
+3. starts `llama-server` on `127.0.0.1:8001` with both T4s and drafting
+   through DFlash2 (`--spec-type draft-dflash`), sampling the draft
+   probabilistically so rejection sampling can accept what greedy drafting
+   misses at the server's default temperature,
 4. warms the model once,
 5. connects to the Pi relay and starts serving.
 
@@ -119,14 +122,13 @@ who finds the opentunnel URL. It is not the harness API key.
 
 `SERVE_SPEC_*` and `SERVE_SPLIT_MODE`/`SERVE_TENSOR_SPLIT` rewrite the selected
 preset's `llama-server` flags, which is how the speculative settings get A/B'd
-on the Kaggle node without a code push. Acceptable values are the ones
+on the Kaggle node without a code push. They tune the default preset's DFlash2
+drafter (and the MTP preset's native head). Acceptable values are the ones
 `llama-server` takes: `SERVE_SPEC_SAMPLING` is `greedy` or `probabilistic`,
 `SERVE_SPLIT_MODE` is `layer`, `tensor`, `row` or `none`. `SERVE_TENSOR_SPLIT`
-is a comma list such as `1,1`. The default preset has drafting off, so the
-`SERVE_SPEC_*` knobs only matter once a preset enables a drafter (for example
-`SERVE_MODEL=qwen3.8-27b-mtp`). When one is on, watch the per-request
-`draft acceptance` and `mean len` lines in `engine.log`; a drafter is only
-worth keeping above roughly 40% acceptance.
+is a comma list such as `1,1`. Watch the per-request `draft acceptance` and
+`mean len` lines in `engine.log`; a drafter is only worth keeping above roughly
+40% acceptance.
 
 ## Layout
 

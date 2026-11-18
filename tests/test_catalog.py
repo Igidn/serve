@@ -63,6 +63,9 @@ def test_llamacpp_command_uses_the_gguf_and_jinja(tmp_path) -> None:
     weights.mkdir()
     (weights / "Qwen3.8-27B-Uncensored-IQ3_M.gguf").write_bytes(b"x" * 64)
     (weights / "mmproj-Qwen3.8-27B-Uncensored-f16.gguf").write_bytes(b"x" * 8)
+    draft = weights / "draft"
+    draft.mkdir()
+    (draft / "Qwen3.8-27B-DFlash2-Q4_K_M.gguf").write_bytes(b"y" * 16)
 
     spec = next(s for s in PRESETS if s.key == "qwen3.8-27b-gguf")
     argv = build_argv(spec, str(weights), 8001, state_dir=state)
@@ -74,10 +77,17 @@ def test_llamacpp_command_uses_the_gguf_and_jinja(tmp_path) -> None:
     assert argv[argv.index("--mmproj") + 1] == str(
         weights / "mmproj-Qwen3.8-27B-Uncensored-f16.gguf"
     )
-    # Drafting is off on the default preset: no drafter weights and no
-    # speculative-decoding flags.
-    assert "--model-draft" not in argv
-    assert "--spec-type" not in argv
+    # The drafter lives in its own subdirectory and must never be mistaken for
+    # the target weights.
+    assert argv[argv.index("--model-draft") + 1] == str(
+        draft / "Qwen3.8-27B-DFlash2-Q4_K_M.gguf"
+    )
+    assert argv[argv.index("--spec-type") + 1] == "draft-dflash"
+    assert argv[argv.index("--spec-draft-n-max") + 1] == "4"
+    # The target samples at temp > 0, so the drafter samples too and the
+    # target verifies by rejection instead of only matching an argmax.
+    assert argv[argv.index("--spec-draft-sampling") + 1] == "probabilistic"
+    assert argv[argv.index("--spec-draft-ngl") + 1] == "999"
     assert argv[argv.index("--ctx-size") + 1] == "131072"
     assert argv[argv.index("--split-mode") + 1] == "layer"
     assert argv[argv.index("--tensor-split") + 1] == "1,1"
@@ -160,19 +170,25 @@ def test_spec_env_overrides_replace_preset_flags(monkeypatch, tmp_path) -> None:
     weights = tmp_path / "weights"
     weights.mkdir()
     (weights / "model.gguf").write_bytes(b"x" * 64)
+    draft = weights / "draft"
+    draft.mkdir()
+    (draft / "drafter.gguf").write_bytes(b"y" * 16)
 
-    monkeypatch.setenv("SERVE_SPEC_N_MAX", "4")
-    monkeypatch.setenv("SERVE_SPLIT_MODE", "row")
+    monkeypatch.setenv("SERVE_SPEC_N_MAX", "2")
+    monkeypatch.setenv("SERVE_SPEC_SAMPLING", "greedy")
+    monkeypatch.setenv("SERVE_SPLIT_MODE", "tensor")
 
-    # The MTP preset ships these flags, so the environment must replace them
-    # in place rather than append duplicates.
-    spec = next(s for s in PRESETS if s.key == "qwen3.8-27b-mtp")
+    # The default preset ships these flags, so the environment must replace
+    # them in place rather than append duplicates.
+    spec = next(s for s in PRESETS if s.key == "qwen3.8-27b-gguf")
     argv = build_argv(spec, str(weights), 8001, state_dir=state)
 
     assert argv.count("--spec-draft-n-max") == 1
-    assert argv[argv.index("--spec-draft-n-max") + 1] == "4"
+    assert argv[argv.index("--spec-draft-n-max") + 1] == "2"
+    assert argv.count("--spec-draft-sampling") == 1
+    assert argv[argv.index("--spec-draft-sampling") + 1] == "greedy"
     assert argv.count("--split-mode") == 1
-    assert argv[argv.index("--split-mode") + 1] == "row"
+    assert argv[argv.index("--split-mode") + 1] == "tensor"
 
 
 def test_llamacpp_refuses_to_start_without_its_drafter(tmp_path) -> None:

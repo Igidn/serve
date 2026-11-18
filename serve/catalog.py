@@ -98,37 +98,59 @@ PRESETS: tuple[ModelSpec, ...] = (
         repo="dancinlab/Qwen3.8-27B-Uncensored-GGUF",
         kind="chat",
         engine="llamacpp",
-        size_gb=13.7,
+        size_gb=14.8,
         min_vram_gb=24.0,
         tensor_parallel=2,
         dtype=None,
         max_model_len=131072,
         # IQ3_M is the imatrix 3-bit quant (~3.7 bpw) at 12.8 GB; with the
-        # BF16 projector the set is 13.7 GB, which fits the 20 GB working disk
-        # with room for the KV cache. IQ3_XXS (11.6 GB) is the smaller 3-bit.
+        # 0.9 GB projector and the 1.1 GB DFlash2 drafter the set is 14.8 GB,
+        # which fits the 20 GB working disk. IQ3_XXS (11.6 GB) is the smaller
+        # 3-bit.
         files=[
             "Qwen3.8-27B-Uncensored-IQ3_M.gguf",
             "mmproj-Qwen3.8-27B-Uncensored-f16.gguf",
         ],
-        # No drafter: this preset serves the target alone. There is no
-        # --spec-type and no second repo to download; the SERVE_SPEC_* knobs
-        # can still add flags back for A/B testing.
+        # A separate 1.9B block-diffusion drafter (DFlash2) raises decode on
+        # two T4s. It shares the Qwen3.8 tokenizer and works with the
+        # abliterated target.
+        draft_repo="z-lab/Qwen3.8-27B-DFlash2-GGUF",
+        draft_files=["Qwen3.8-27B-DFlash2-Q4_K_M.gguf"],
+        extra_args=[
+            "--spec-type",
+            "draft-dflash",
+            # Block size 4: longer blocks draft more per pass but accept fewer.
+            "--spec-draft-n-max",
+            "4",
+            # The target samples at the server default temperature while
+            # greedy drafting takes the drafter's argmax. Rejection sampling
+            # against the target's distribution recovers the acceptance that
+            # greedy loses on prose, and stays exactly lossless.
+            "--spec-draft-sampling",
+            "probabilistic",
+            # Both sides must be on the GPUs. A draft left on CPU cannot keep
+            # up with a 27B target and the speedup disappears.
+            "--spec-draft-ngl",
+            "999",
+        ],
         notes=(
             "llama.cpp instead of vLLM. This is the abliterated "
             "(refusal-removed) build of Qwen3.8 27B, published for "
             "red-teaming and refusal research: it complies with requests the "
             "base model refuses, so put your own moderation in front of it. "
             "IQ3_M is the imatrix 3-bit quant (~3.7 bpw): 12.8 GB of weights "
-            "plus the 0.9 GB BF16 mmproj is 13.7 GB, which fits the 20 GB "
-            "working disk. Drafting is off, so decode is the plain ~11 tps "
-            "baseline on two T4s rather than the ~20 tps a drafter reached; "
-            "add --spec-type back and tune it with the SERVE_SPEC_* knobs if "
-            "you want to A/B one. Vision works through the mmproj. This repo "
-            "is an ungated mirror of the orcarouter build: both files are "
-            "byte-identical (same SHA256), so no HF token or gate acceptance "
-            "is needed. Chat template "
-            "and tool calls come from the GGUF metadata via --jinja; the KV "
-            "cache is f16 so a 128k context fits."
+            "plus the 0.9 GB mmproj and 1.1 GB DFlash2 drafter is 14.8 GB, "
+            "which fits the 20 GB working disk. Drafting uses DFlash2, a 1.9B "
+            "block-diffusion drafter: ~20 tps vs ~11 tps baseline on two T4s "
+            "at ~0.7 acceptance with block size 4, best on math/code and "
+            "acceptable on prose. The drafter samples probabilistically so "
+            "rejection sampling recovers what greedy drafting loses at the "
+            "server's default temperature. Vision works through the mmproj. "
+            "This repo is an ungated mirror of the orcarouter build: both "
+            "files are byte-identical (same SHA256), so no HF token or gate "
+            "acceptance is needed. Chat template and tool calls come from the "
+            "GGUF metadata via --jinja; the KV cache is f16 so a 128k context "
+            "fits."
         ),
     ),
     ModelSpec(
