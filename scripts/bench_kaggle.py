@@ -91,9 +91,10 @@ def extract_json(text: str):
 def bench_rows(rows) -> dict:
     out = {}
     for row in rows or []:
-        test = str(row.get("test", ""))
-        if test.startswith("tg") or test.startswith("pp"):
-            out[test] = row
+        if row.get("n_gen") == 128:
+            out["tg128"] = row
+        elif row.get("n_gen") == 0 and row.get("n_prompt") == 512:
+            out["pp512"] = row
     return out
 
 
@@ -158,9 +159,9 @@ def stage_bench(cfg, bench_bin, label, source):
     results = []
     base = ["-fa", "on", "-ctk", "f16", "-ctv", "f16"]
     splits = [
-        ("layer", ["-sm", "layer", "-ts", "1,1"], False),
-        ("tensor", ["-sm", "tensor", "-ts", "1,1"], True),
-        ("row", ["-sm", "row", "-ts", "1,1"], True),
+        ("layer", ["-sm", "layer", "-ts", "1/1"], False),
+        ("tensor", ["-sm", "tensor", "-ts", "1/1"], True),
+        ("row", ["-sm", "row", "-ts", "1/1"], True),
     ]
     tensor_p2p = True
 
@@ -189,7 +190,7 @@ def stage_bench(cfg, bench_bin, label, source):
             bench_bin,
             model,
             tag,
-            ["-sm", "layer", "-ts", "1,1", "-d", "0", "-fa", "on", "-ctk", ctk, "-ctv", ctv],
+            ["-sm", "layer", "-ts", "1/1", "-d", "0", "-fa", "on", "-ctk", ctk, "-ctv", ctv],
             env,
         )
         results.append(result)
@@ -378,13 +379,13 @@ def server_test(
 def tg(row):
     if not row:
         return None
-    return row.get("t/s")
+    return row.get("avg_ts")
 
 
 def pp(row):
     if not row:
         return None
-    return row.get("t/s")
+    return row.get("avg_ts")
 
 
 def summarize(results: dict) -> str:
