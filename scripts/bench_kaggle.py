@@ -256,17 +256,18 @@ def stop_server(proc, handle) -> None:
         pass
 
 
-def chat(model_key: str, prompt: str, max_tokens=128, timeout=1800):
+def chat(model_key: str, prompt: str, max_tokens=128, timeout=1800, temperature=0.0):
     import httpx
 
     payload = {
         "model": model_key,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": max_tokens,
-        "temperature": 0.0,
         "stream": False,
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    if temperature is not None:
+        payload["temperature"] = temperature
     started = time.time()
     response = httpx.post(
         f"http://127.0.0.1:{PORT}/v1/chat/completions", json=payload, timeout=timeout
@@ -304,6 +305,7 @@ def server_test(
     cache_reuse=0,
     p2p=True,
     max_model_len=32768,
+    temperature=0.0,
 ):
     from serve.catalog import build_argv
     from serve import llamacpp
@@ -341,6 +343,7 @@ def server_test(
                 cache_reuse,
                 p2p=False,
                 max_model_len=max_model_len,
+                temperature=temperature,
             )
         return {
             "tag": tag,
@@ -351,9 +354,9 @@ def server_test(
         }
 
     try:
-        short = chat(spec.key, SHORT_PROMPT, 128)
-        long = chat(spec.key, LONG_PROMPT, 128)
-        long2 = chat(spec.key, LONG_PROMPT, 128)
+        short = chat(spec.key, SHORT_PROMPT, 128, temperature=temperature)
+        long = chat(spec.key, LONG_PROMPT, 128, temperature=temperature)
+        long2 = chat(spec.key, LONG_PROMPT, 128, temperature=temperature)
         tail = log_path.read_text(errors="replace")[-6000:]
         acceptance = [
             line

@@ -252,16 +252,45 @@ def main() -> None:
             ),
         )
         stage(
-            "ngram_mod_tensor_nmax16_131k",
+            "ngram_mod_tensor_nmax64_32k_temp08",
             lambda: bk.server_test(
                 cfg,
                 ngram_spec,
                 dflash_source,
                 None,
                 "tensor",
-                "ngram_mod_tensor_nmax16_131k",
-                ["--spec-type", "ngram-mod", "--spec-ngram-mod-n-min", "1", "--spec-ngram-mod-n-max", "16"],
+                "ngram_mod_tensor_nmax64_32k_temp08",
+                ["--spec-type", "ngram-mod", "--spec-ngram-mod-n-min", "48", "--spec-ngram-mod-n-max", "64"],
+                max_model_len=32768,
+                temperature=None,
+            ),
+        )
+        stage(
+            "ngram_mod_tensor_nmax64_131k",
+            lambda: bk.server_test(
+                cfg,
+                ngram_spec,
+                dflash_source,
+                None,
+                "tensor",
+                "ngram_mod_tensor_nmax64_131k",
+                ["--spec-type", "ngram-mod", "--spec-ngram-mod-n-min", "48", "--spec-ngram-mod-n-max", "64"],
                 max_model_len=131072,
+                temperature=0.0,
+            ),
+        )
+        stage(
+            "ngram_mod_tensor_nmax64_131k_temp08",
+            lambda: bk.server_test(
+                cfg,
+                ngram_spec,
+                dflash_source,
+                None,
+                "tensor",
+                "ngram_mod_tensor_nmax64_131k_temp08",
+                ["--spec-type", "ngram-mod", "--spec-ngram-mod-n-min", "48", "--spec-ngram-mod-n-max", "64"],
+                max_model_len=131072,
+                temperature=None,
             ),
         )
         finalize()
