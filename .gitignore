@@ -1,4 +1,4 @@
-.kaggle/
+.kaggle*
 .serve/
 .serve-state/
 .model-datasets/
