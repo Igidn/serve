@@ -61,6 +61,18 @@ class Config:
     omni_version: str
     llamacpp_build: str
     llamacpp_cuda: str
+    # A git URL with an optional ``@ref`` (commit, tag or branch). When set it
+    # overrides the preset's ``engine_version`` and installs vLLM from source,
+    # which is how a fork pin reaches the T4s.
+    vllm_source: str | None
+    # The published wheel whose compiled extensions a git pin reuses, and the
+    # CUDA variant to fetch. Building vLLM's kernels on a Kaggle node takes
+    # hours, so a fork install sets VLLM_USE_PRECOMPILED and takes the .so
+    # files from this wheel.
+    vllm_precompiled_commit: str
+    vllm_precompiled_variant: str
+    # Where a ``nightly`` engine_version fetches its wheels.
+    vllm_nightly_index: str
     hf_token: str | None
     allow_exit: bool
     max_model_len_cap: int
@@ -102,6 +114,17 @@ class Config:
             omni_version=_str("SERVE_OMNI_VERSION", "0.32.0"),
             llamacpp_build=_str("SERVE_LLAMACPP_BUILD", "b12318"),
             llamacpp_cuda=_str("SERVE_LLAMACPP_CUDA", "cuda-12.8"),
+            vllm_source=_str("SERVE_VLLM_SOURCE", "") or None,
+            vllm_precompiled_commit=_str(
+                "SERVE_VLLM_PRECOMPILED_COMMIT",
+                "8c97cff059fc0d142cbc4acef9fbba62c0e08aed",
+            ),
+            vllm_precompiled_variant=_str(
+                "SERVE_VLLM_PRECOMPILED_VARIANT", "cu132"
+            ),
+            vllm_nightly_index=_str(
+                "SERVE_VLLM_NIGHTLY_INDEX", "https://wheels.vllm.ai/nightly"
+            ),
             hf_token=hf_token,
             allow_exit=_bool("SERVE_ALLOW_EXIT", on_kaggle),
             max_model_len_cap=_int("SERVE_MAX_MODEL_LEN", 32768),

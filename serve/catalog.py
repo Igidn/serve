@@ -36,6 +36,11 @@ class ModelSpec:
     # "tensor" with MTP.
     split_mode: str = "layer"
     dtype: str | None = "float16"
+    # Pin an engine to a release channel or a git URL instead of Config's
+    # default version. "nightly" is how vLLM ships models newer than the last
+    # wheel; "git+<url>@<commit>" installs a fork and reuses the published
+    # precompiled extensions (see Config.vllm_precompiled_commit).
+    engine_version: str | None = None
     max_model_len: int | None = None
     gpu_memory_utilization: float | None = None
     trust_remote_code: bool = False
@@ -151,6 +156,61 @@ PRESETS: tuple[ModelSpec, ...] = (
             "acceptance is needed. Chat template and tool calls come from the "
             "GGUF metadata via --jinja; the KV cache is f16 so a 128k context "
             "fits."
+        ),
+    ),
+    ModelSpec(
+        key="inkling-2-mini-vllm",
+        label="Inkling 2 Mini (vLLM EP2, 2xT4)",
+        repo="thinkingmachines/Inkling-2-Mini",
+        kind="chat",
+        engine="vllm",
+        # The pinned fork. sm75 (Turing) needs the DSpark fp16 kernels, the
+        # pure-PyTorch RMSNorm fallback and the Humming expert path; no
+        # published nightly has them. Keep this at a full commit hash: the
+        # runtime compares the built wheel's +g<sha> against it.
+        engine_version=(
+            "git+https://github.com/Igidn/vllm.git@"
+            "3251c8bfe8964c9708b3b046d0e9c167f3e28a4e"
+        ),
+        size_gb=20.0,
+        min_vram_gb=30.0,
+        tensor_parallel=2,
+        dtype="float16",
+        max_model_len=102400,
+        gpu_memory_utilization=0.98,
+        extra_args=[
+            # True expert parallelism: the 128 experts are spread over both
+            # cards inside each MoE layer, while TP handles attention/dense.
+            "--enable-expert-parallel",
+            "--reasoning-parser", "inkling",
+            "--tool-call-parser", "inkling",
+            "--enable-auto-tool-choice",
+            # The checkpoint carries its own speculators_config, which would
+            # turn DSpark on. It is off for throughput: the 8-token verify
+            # batch makes the MoE dequant 8x costlier per step and acceptance
+            # is only ~2.5, so DSpark measured 14/22/40 tok/s at n=1/4/8
+            # against 37.5/53.3/192.8 without it.
+            "--hf-overrides", '{"speculators_config": null}',
+            # CUDA graphs are the single biggest win on T4 (9 -> 37.5 tok/s at
+            # n=1, 192.8 at n=8). Do not add --enforce-eager here.
+            "--cudagraph-capture-sizes", "1", "2", "4", "8",
+            "--max-num-seqs", "8",
+            "--max-num-batched-tokens", "512",
+            # The vision tower is unused by the text endpoint.
+            "--limit-mm-per-prompt", '{"image": 0}',
+        ],
+        notes=(
+            "Inkling 2 Mini on 2xT4 through the pinned sm75 fork "
+            "(Igidn/vllm @ 3251c8bfe8), selected with "
+            "SERVE_MODEL=inkling-2-mini-vllm. The runtime installs the fork "
+            "with `uv pip install git+...` and refuses a wheel from any other "
+            "commit. --enable-expert-parallel spreads the 128 experts over "
+            "both cards; TP2 covers attention and dense layers. The 20 GB "
+            "NVFP4/MXFP8 checkpoint will not fit Kaggle's 20 GB working disk, "
+            "but /kaggle/tmp has room. Throughput config: CUDA graphs on, "
+            "DSpark off, batch 8, 100k context (125k tokens of KV cache). "
+            "Measured 37.5 / 53.3 / 192.8 tok/s at concurrency 1/4/8. The "
+            "GGUF preset stays the default; this one is opt-in."
         ),
     ),
     ModelSpec(

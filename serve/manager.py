@@ -297,7 +297,9 @@ class ModelManager:
             self.bytes_total = None
 
             self.stage = f"preparing {spec.engine}"
-            await self.runtime.prepare(spec.engine)
+            await self.runtime.prepare(
+                spec.engine, version=self.cfg.vllm_source or spec.engine_version
+            )
 
             self.stage = "locating model weights"
             source, local = self.catalog.source_for(spec, self.cfg.models_dir)

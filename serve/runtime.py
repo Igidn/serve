@@ -40,6 +40,23 @@ def installed_version(package: str) -> str | None:
         return None
 
 
+def version_matches(want: str, have: str | None) -> bool:
+    """A channel is satisfied by a wheel built from it, not a literal string.
+
+    ``nightly`` takes any dev wheel. A ``git+`` pin takes the wheel built from
+    that commit, which setuptools_scm records as ``+g<sha>`` in the local
+    version segment.
+    """
+    if have is None:
+        return False
+    if want.startswith("git+"):
+        ref = want.rsplit("@", 1)[1] if "@" in want else ""
+        return bool(ref) and f"+g{ref[:7]}" in have
+    if want == "nightly":
+        return "dev" in have or have.startswith("0.35")
+    return have == want
+
+
 @dataclass
 class RuntimeState:
     engine: str
@@ -69,7 +86,7 @@ class RuntimeManager:
 
     # -- status ------------------------------------------------------------
 
-    def status(self, engine: str) -> RuntimeState:
+    def status(self, engine: str, version: str | None = None) -> RuntimeState:
         task = self._tasks.get(engine)
         installing = bool(task and not task.done())
         if engine == "llamacpp":
@@ -100,22 +117,26 @@ class RuntimeManager:
 
     # -- install -----------------------------------------------------------
 
-    async def ensure(self, engine: str) -> None:
-        if self.status(engine).installed:
+    async def ensure(self, engine: str, version: str | None = None) -> None:
+        if self.status(engine, version).installed:
             return
-        await self._ensure_install(engine)
+        await self._ensure_install(engine, version=version)
 
-    async def _ensure_install(self, engine: str, reinstall: bool = False) -> None:
+    async def _ensure_install(
+        self, engine: str, reinstall: bool = False, version: str | None = None
+    ) -> None:
         task = self._tasks.get(engine)
         if task and not task.done():
             await asyncio.gather(task, return_exceptions=True)
             if not reinstall:
                 return
-        task = asyncio.create_task(self._install(engine, reinstall=reinstall))
+        task = asyncio.create_task(
+            self._install(engine, reinstall=reinstall, version=version)
+        )
         self._tasks[engine] = task
         await task
 
-    async def prepare(self, engine: str) -> None:
+    async def prepare(self, engine: str, version: str | None = None) -> None:
         """Make sure the engine is installed *and* can actually start.
 
         Kaggle images ship their own vLLM, and a half-overwritten install still
@@ -127,7 +148,7 @@ class RuntimeManager:
         if engine == "llamacpp":
             if llamacpp.binary(self.cfg) is None:
                 self._emit(f"llama.cpp {self.cfg.llamacpp_build} is missing; installing")
-                await self._ensure_install(engine)
+                await self._ensure_install(engine, version=version)
             if self._verified.get(engine) == self.cfg.llamacpp_build:
                 return
             ok, output = await llamacpp.verify(self.cfg)
@@ -135,7 +156,7 @@ class RuntimeManager:
                 for line in output.splitlines()[:20]:
                     self._emit(f"  {line}")
                 self._emit("llama.cpp cannot see the GPU; fetching the CUDA runtime it needs")
-                await self._ensure_install(engine, reinstall=True)
+                await self._ensure_install(engine, reinstall=True, version=version)
                 ok, output = await llamacpp.verify(self.cfg)
                 if not ok:
                     for line in output.splitlines()[:20]:
@@ -148,18 +169,19 @@ class RuntimeManager:
             self._emit(f"llama.cpp check passed: {' '.join(output.split())}")
             return
 
-        want = self.cfg.omni_version if engine == "vllm-omni" else self.cfg.vllm_version
+        default = self.cfg.omni_version if engine == "vllm-omni" else self.cfg.vllm_version
+        want = version or default
         have = installed_version("vllm")
-        if have != want:
+        if not version_matches(want, have):
             self._emit(f"vllm {have or 'is missing'}, want {want}; reinstalling")
-            await self._ensure_install(engine, reinstall=True)
+            await self._ensure_install(engine, reinstall=True, version=version)
         elif self._verified.get(engine) == want:
             return
 
         ok, output = await self.verify()
         if not ok:
             self._emit("the vllm install cannot be imported; reinstalling cleanly")
-            await self._ensure_install(engine, reinstall=True)
+            await self._ensure_install(engine, reinstall=True, version=version)
             ok, output = await self.verify()
             if not ok:
                 raise RuntimeError(
@@ -212,7 +234,9 @@ class RuntimeManager:
             return
         self._tasks[engine] = asyncio.create_task(self._install(engine))
 
-    async def _install(self, engine: str, reinstall: bool = False) -> None:
+    async def _install(
+        self, engine: str, reinstall: bool = False, version: str | None = None
+    ) -> None:
         self._errors.pop(engine, None)
         self._emit(f"preparing {engine}")
         try:
@@ -225,10 +249,11 @@ class RuntimeManager:
                 self._emit(f"llama.cpp {self.cfg.llamacpp_build} is ready at {found}")
                 return
             await self._ensure_uv()
-            steps = self._commands(engine, reinstall=reinstall)
+            steps = self._commands(engine, reinstall=reinstall, version=version)
+            extra = self._build_env(version)
             for argv in steps:
                 self._emit("$ " + " ".join(argv))
-                await self._run(argv)
+                await self._run(argv, extra)
             state = self.status(engine)
             if not state.installed:
                 raise RuntimeError(
@@ -242,7 +267,9 @@ class RuntimeManager:
             self.log.warning("runtime install failed for %s: %s", engine, exc)
             raise
 
-    def _commands(self, engine: str, reinstall: bool = False) -> list[list[str]]:
+    def _commands(
+        self, engine: str, reinstall: bool = False, version: str | None = None
+    ) -> list[list[str]]:
         python = sys.executable
         uv = shutil.which("uv") or str(Path(sys.executable).with_name("uv"))
         steps: list[list[str]] = []
@@ -253,6 +280,10 @@ class RuntimeManager:
             # from the image behind and keep the import broken.
             packages = ["vllm"] if engine == "vllm" else ["vllm", "vllm-omni"]
             steps.append([python, "-m", "pip", "uninstall", "-y", *packages])
+        default = self.cfg.omni_version if engine == "vllm-omni" else self.cfg.vllm_version
+        want = version or default
+        git = want.startswith("git+")
+        nightly = want == "nightly"
         install = [
             uv,
             "pip",
@@ -262,8 +293,12 @@ class RuntimeManager:
             "--no-cache",
             "--torch-backend=auto",
             *(["--reinstall"] if reinstall else []),
-            f"vllm=={self.cfg.vllm_version}",
+            # A fork pin is a git URL; everything else is a version.
+            want if git else ("vllm" if nightly else f"vllm=={want}"),
         ]
+        if nightly:
+            # Inkling 2 Mini support is newer than the last released wheel.
+            install += ["--extra-index-url", self.cfg.vllm_nightly_index]
         if engine != "vllm":
             install.append(f"vllm-omni=={self.cfg.omni_version}")
         steps.append(install)
@@ -290,12 +325,27 @@ class RuntimeManager:
                 f"{human_bytes(free)} is free. Delete cached models or use a bigger working disk."
             )
 
-    async def _run(self, argv: list[str]) -> None:
+    def _build_env(self, version: str | None) -> dict[str, str]:
+        """Extra environment for an install step.
+
+        A fork pin is a git URL, so the wheel is built from source; reuse the
+        published precompiled extensions instead of compiling vLLM's CUDA
+        kernels on the node.
+        """
+        if not version or not version.startswith("git+"):
+            return {}
+        return {
+            "VLLM_USE_PRECOMPILED": "1",
+            "VLLM_PRECOMPILED_WHEEL_COMMIT": self.cfg.vllm_precompiled_commit,
+            "VLLM_PRECOMPILED_WHEEL_VARIANT": self.cfg.vllm_precompiled_variant,
+        }
+
+    async def _run(self, argv: list[str], env: dict[str, str] | None = None) -> None:
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
-            env=dict(os.environ),
+            env={**os.environ, **(env or {})},
         )
         assert proc.stdout is not None
         async for raw in proc.stdout:

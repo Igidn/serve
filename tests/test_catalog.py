@@ -10,6 +10,26 @@ def test_every_preset_is_valid() -> None:
         spec.validate()
 
 
+def test_vllm_inkling_preset_pins_the_fork_and_drops_speculation(monkeypatch) -> None:
+    monkeypatch.setattr("serve.catalog.shutil.which", lambda name: "/usr/local/bin/vllm")
+    spec = next(s for s in PRESETS if s.key == "inkling-2-mini-vllm")
+    argv = build_argv(spec, "thinkingmachines/Inkling-2-Mini", 8001)
+    joined = " ".join(argv)
+
+    # A fork pin, not a channel: the runtime installs it with git+ and will
+    # not accept a wheel from any other commit.
+    assert spec.engine_version.startswith("git+https://github.com/Igidn/vllm.git@")
+    assert len(spec.engine_version.rsplit("@", 1)[1]) == 40
+    assert "--enable-expert-parallel" in argv
+    assert "--tensor-parallel-size 2" in joined
+    assert "--reasoning-parser inkling" in joined
+    assert "--tool-call-parser inkling" in joined
+    # Throughput config: graphs on, DSpark off.
+    assert "--enforce-eager" not in argv
+    assert "--speculative-config" not in argv
+    assert spec.max_model_len == 102400
+
+
 def test_chat_command_carries_t4_settings(monkeypatch) -> None:
     monkeypatch.setattr("serve.catalog.shutil.which", lambda name: "/usr/local/bin/vllm")
     spec = next(s for s in PRESETS if s.key == "qwen3.8-27b-gptq")

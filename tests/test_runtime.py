@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from serve.runtime import RuntimeManager
+from serve.runtime import RuntimeManager, version_matches
 from serve.util import exception_summary
 
 CRASH = """\
@@ -45,3 +45,57 @@ def test_reinstall_adds_reinstall_flag(cfg) -> None:
     assert "vllm" in forced[0]
     assert "--reinstall" in forced[-1]
     assert f"vllm=={cfg.vllm_version}" in forced[-1]
+
+
+def test_nightly_channel_installs_from_the_wheel_index(cfg) -> None:
+    runtime = RuntimeManager(cfg, logging.getLogger("test"))
+    argv = runtime._commands("vllm", version="nightly")[0]
+    assert "vllm" in argv
+    assert f"vllm=={cfg.vllm_version}" not in argv
+    assert "--extra-index-url" in argv
+    assert argv[argv.index("--extra-index-url") + 1] == cfg.vllm_nightly_index
+
+
+def test_nightly_accepts_dev_wheels_but_not_a_release() -> None:
+    assert version_matches("nightly", "0.35.0.dev123") is True
+    assert version_matches("nightly", "0.32.0") is False
+    assert version_matches("0.32.0", "0.32.0") is True
+
+
+def test_git_pin_installs_the_source_url(cfg) -> None:
+    runtime = RuntimeManager(cfg, logging.getLogger("test"))
+    pin = "git+https://github.com/Igidn/vllm.git@3251c8bfe8964c9708b3b046d0e9c167f3e28a4e"
+    argv = runtime._commands("vllm", version=pin)[0]
+
+    assert pin in argv
+    assert not any(arg.startswith("vllm==") for arg in argv)
+
+
+def test_git_pin_reuses_the_precompiled_extensions(cfg) -> None:
+    runtime = RuntimeManager(cfg, logging.getLogger("test"))
+    pin = "git+https://github.com/Igidn/vllm.git@3251c8bfe8964c9708b3b046d0e9c167f3e28a4e"
+
+    assert runtime._build_env(pin) == {
+        "VLLM_USE_PRECOMPILED": "1",
+        "VLLM_PRECOMPILED_WHEEL_COMMIT": cfg.vllm_precompiled_commit,
+        "VLLM_PRECOMPILED_WHEEL_VARIANT": cfg.vllm_precompiled_variant,
+    }
+    # A released version builds nothing and needs no overrides.
+    assert runtime._build_env("0.32.0") == {}
+    assert runtime._build_env("nightly") == {}
+    assert runtime._build_env(None) == {}
+
+
+def test_git_pin_matches_only_the_wheel_built_from_that_commit() -> None:
+    have = "0.1.dev1+g3251c8bfe"
+    assert version_matches(
+        "git+https://github.com/Igidn/vllm.git@3251c8bfe8964c9708b3b046d0e9c167f3e28a4e",
+        have,
+    ) is True
+    assert version_matches(
+        "git+https://github.com/Igidn/vllm.git@deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        have,
+    ) is False
+    # A branch is not a commit, so it can never prove which code is installed.
+    assert version_matches("git+https://github.com/Igidn/vllm.git@main", have) is False
+    assert version_matches("git+https://github.com/Igidn/vllm.git@main", None) is False
