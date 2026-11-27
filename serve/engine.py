@@ -45,7 +45,7 @@ def engine_env(cfg: Config) -> dict[str, str]:
             "VLLM_NO_USAGE_STATS": "1",
             "TOKENIZERS_PARALLELISM": "false",
             "PYTHONUNBUFFERED": "1",
-            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:False",
         }
     )
     if cfg.hf_token:

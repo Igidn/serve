@@ -91,15 +91,16 @@ class RelayNode:
 
     async def stop(self) -> None:
         client, self._client = self._client, None
-        if client is not None:
+        if client is not None and self._loop.is_running():
             try:
                 await asyncio.wrap_future(
                     asyncio.run_coroutine_threadsafe(client.stop(), self._loop)
                 )
             except Exception as exc:
                 self.log.warning("error stopping the relay: %s", exc)
-        self._loop.call_soon_threadsafe(self._loop.stop)
-        await asyncio.to_thread(self._thread.join, 10)
+        if self._thread.is_alive():
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            await asyncio.to_thread(self._thread.join, 10)
 
 
 async def run(cfg: Config) -> None:
