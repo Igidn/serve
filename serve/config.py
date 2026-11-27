@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -191,15 +192,22 @@ class Config:
 
     def opentunnel_env(self) -> dict[str, str]:
         env = dict(os.environ)
-        env.update(
-            {
-                "XDG_DATA_HOME": str(self.opentunnel_data),
-                "XDG_CONFIG_HOME": str(self.opentunnel_config),
-                "XDG_STATE_HOME": str(self.opentunnel_state),
-                "XDG_RUNTIME_DIR": str(self.opentunnel_runtime),
-                "PATH": os.pathsep.join(
-                    [str(Path.home() / ".local" / "bin"), env.get("PATH", "")]
-                ),
-            }
+        # Only Linux gets private XDG dirs. macOS starts the daemon through
+        # launchd, whose plist carries just OPENTUNNEL_DAEMON, so a CLI that
+        # points at project-local state leaves the daemon looking for the
+        # tunnel identity in the default location; it exits EX_CONFIG before
+        # it can write a log. Sharing the default dirs keeps both halves in
+        # the same place.
+        if sys.platform != "darwin":
+            env.update(
+                {
+                    "XDG_DATA_HOME": str(self.opentunnel_data),
+                    "XDG_CONFIG_HOME": str(self.opentunnel_config),
+                    "XDG_STATE_HOME": str(self.opentunnel_state),
+                    "XDG_RUNTIME_DIR": str(self.opentunnel_runtime),
+                }
+            )
+        env["PATH"] = os.pathsep.join(
+            [str(Path.home() / ".local" / "bin"), env.get("PATH", "")]
         )
         return env
