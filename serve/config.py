@@ -103,12 +103,22 @@ class Config:
         state = root / "serve-state"
         hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or None
         on_kaggle = Path("/kaggle/working").is_dir()
+        # Kaggle's working disk is capped at 20 GB, which a 20 GB checkpoint
+        # cannot share with the install and the logs. /kaggle/tmp is much
+        # larger (it is the node's scratch disk) and is where the big
+        # downloads belong; only the small state stays in the working dir.
+        scratch = Path("/kaggle/tmp")
+        big = scratch if scratch.is_dir() else state
         return cls(
             root=root,
             state_dir=state,
-            models_dir=state / "models",
+            models_dir=Path(
+                _str("SERVE_MODELS_DIR", str(big / "serve-models"))
+            ).expanduser(),
             logs_dir=state / "logs",
-            hf_home=Path(_str("HF_HOME", str(state / "hf"))).expanduser(),
+            hf_home=Path(
+                _str("HF_HOME", str(big / "serve-hf"))
+            ).expanduser(),
             engine_port=_int("SERVE_ENGINE_PORT", 8001),
             idle_timeout=_float("SERVE_IDLE_TIMEOUT", 600.0),
             vllm_version=_str("SERVE_VLLM_VERSION", "0.32.0"),

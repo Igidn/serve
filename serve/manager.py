@@ -64,7 +64,7 @@ async def download_snapshot(
     patterns = list(patterns if patterns is not None else spec.files) or None
     total = remote_size(repo, cfg.hf_token, patterns)
     if total:
-        free = shutil.disk_usage(cfg.state_dir).free
+        free = shutil.disk_usage(dest).free
         # Hugging Face downloads into a temporary file inside the destination
         # and renames it, so the peak is one copy of the selected files, not
         # two. Keep a small margin for logs and the destination metadata.
@@ -443,7 +443,7 @@ class ModelManager:
         if staging.ready(dest):
             self.log.info("reusing staged weights at %s", dest)
         else:
-            free = shutil.disk_usage(self.cfg.state_dir).free
+            free = shutil.disk_usage(dest).free
             if need and free < need * 1.02:
                 self.log.warning(
                     "cannot stage %s: needs %s, %s free; loading from %s",

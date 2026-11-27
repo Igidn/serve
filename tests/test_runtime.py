@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 
+from serve.config import Config
 from serve.runtime import RuntimeManager, version_matches
 from serve.util import exception_summary
 
@@ -99,3 +100,15 @@ def test_git_pin_matches_only_the_wheel_built_from_that_commit() -> None:
     # A branch is not a commit, so it can never prove which code is installed.
     assert version_matches("git+https://github.com/Igidn/vllm.git@main", have) is False
     assert version_matches("git+https://github.com/Igidn/vllm.git@main", None) is False
+
+
+def test_models_dir_can_move_off_the_working_disk(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("SERVE_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("SERVE_PI_TUNNEL", "0")
+    monkeypatch.setenv("SERVE_MODELS_DIR", str(tmp_path / "scratch" / "models"))
+
+    cfg = Config.from_env()
+
+    assert cfg.models_dir == tmp_path / "scratch" / "models"
+    # The small state stays where the kernel writes it.
+    assert cfg.state_dir == tmp_path / "serve-state"
