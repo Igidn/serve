@@ -198,6 +198,12 @@ PRESETS: tuple[ModelSpec, ...] = (
             # at 100k context (cudaIpcGetMemHandle fails with 'invalid
             # argument' and the worker dies); NCCL is slower but stable.
             "--disable-custom-all-reduce",
+            # Hot/cold KV: the GPU keeps the active session's blocks, and
+            # blocks evicted from the 4.54 GiB of GPU KV go to an 8 GiB CPU
+            # pool instead of being dropped, so a session that comes back
+            # restores its prefix over PCIe (~0.4 s for 100k tokens) rather
+            # than re-running the prefill.
+            "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
             "--max-num-batched-tokens", "512",
             # The vision tower is unused by the text endpoint.
