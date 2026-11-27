@@ -194,6 +194,10 @@ PRESETS: tuple[ModelSpec, ...] = (
             # CUDA graphs are the single biggest win on T4 (9 -> 37.5 tok/s at
             # n=1, 192.8 at n=8). Do not add --enforce-eager here.
             "--cudagraph-capture-sizes", "1", "2", "4", "8",
+            # vLLM's custom all-reduce cannot register the graph-pool memory
+            # at 100k context (cudaIpcGetMemHandle fails with 'invalid
+            # argument' and the worker dies); NCCL is slower but stable.
+            "--disable-custom-all-reduce",
             "--max-num-seqs", "8",
             "--max-num-batched-tokens", "512",
             # The vision tower is unused by the text endpoint.
