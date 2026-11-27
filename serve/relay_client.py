@@ -136,8 +136,15 @@ class RelayClient:
                     if isinstance(raw, str):
                         continue
                     self._dispatch(ws, bytes(raw))
-            except ConnectionClosed:
-                pass
+            except ConnectionClosed as exc:
+                # A reconnect loop with no other symptom is almost always a
+                # close code: 1012 means the Pi replaced this node, 1009 a
+                # frame over max_size, 1008 a rejected hello.
+                self.log.info(
+                    "relay closed by the Pi: code=%s reason=%s",
+                    exc.code,
+                    exc.reason or "",
+                )
             finally:
                 self._cancel_streams()
                 self.state = "reconnecting"

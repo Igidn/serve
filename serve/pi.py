@@ -288,9 +288,18 @@ async def websocket_handler(hub: RelayHub, websocket, path: str | None = None) -
         async for message in websocket:
             if isinstance(message, str):
                 continue
-            await hub.receive(websocket, bytes(message))
-    except ConnectionClosed:
-        pass
+            try:
+                await hub.receive(websocket, bytes(message))
+            except Exception as exc:
+                # A bad frame must not take the whole node offline: log it
+                # and keep serving the other streams.
+                hub.log.warning("relay frame rejected: %s", exc)
+    except ConnectionClosed as exc:
+        hub.log.info(
+            "kaggle node closed the socket: code=%s reason=%s",
+            exc.code,
+            exc.reason or "",
+        )
     finally:
         await hub.detach(websocket)
 
