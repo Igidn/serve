@@ -6,6 +6,8 @@ import os
 import platform
 import signal
 import sys
+import threading
+from collections.abc import Callable
 
 from .catalog import Catalog
 from .config import Config
@@ -31,12 +33,81 @@ def setup_logging(cfg: Config) -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+class RelayNode:
+    """The relay client, on its own thread and event loop.
+
+    The main loop loads the model, runs the watchdog and serves the engine.
+    Under load it can be busy for hundreds of milliseconds at a time, which
+    is enough to miss the WebSocket's ping budget and get the node dropped by
+    the Pi. Keeping the socket on a private loop means request traffic can
+    never delay its keepalive; the manager callbacks are marshalled back.
+    """
+
+    def __init__(
+        self,
+        cfg: Config,
+        log: logging.Logger,
+        on_open: Callable[[], None],
+        on_close: Callable[[], None],
+    ):
+        self.cfg = cfg
+        self.log = log
+        self._on_open = on_open
+        self._on_close = on_close
+        self._main_loop = asyncio.get_running_loop()
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(
+            target=self._run, name="serve-relay", daemon=True
+        )
+        self._client: RelayClient | None = None
+        self._ready = threading.Event()
+
+    def start(self) -> None:
+        self._thread.start()
+        # The client is constructed on its own loop; wait so stop() cannot
+        # race the first connect.
+        if not self._ready.wait(timeout=30):
+            raise RuntimeError("the relay thread did not start")
+
+    def _run(self) -> None:
+        asyncio.set_event_loop(self._loop)
+        self._client = RelayClient(
+            self.cfg,
+            self.log,
+            on_open=lambda: self._main_loop.call_soon_threadsafe(self._on_open),
+            on_close=lambda: self._main_loop.call_soon_threadsafe(self._on_close),
+        )
+        # start() creates a task, so it needs the loop to be running.
+        self._loop.run_until_complete(self._start())
+        self._ready.set()
+        try:
+            self._loop.run_forever()
+        finally:
+            self._loop.close()
+
+    async def _start(self) -> None:
+        assert self._client is not None
+        self._client.start()
+
+    async def stop(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            try:
+                await asyncio.wrap_future(
+                    asyncio.run_coroutine_threadsafe(client.stop(), self._loop)
+                )
+            except Exception as exc:
+                self.log.warning("error stopping the relay: %s", exc)
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        await asyncio.to_thread(self._thread.join, 10)
+
+
 async def run(cfg: Config) -> None:
     log = logging.getLogger("serve")
     catalog = Catalog(cfg.custom_models_file)
     runtime = RuntimeManager(cfg, logging.getLogger("serve.runtime"))
     manager = ModelManager(cfg, catalog, runtime, logging.getLogger("serve.engine"))
-    relay = RelayClient(
+    relay = RelayNode(
         cfg,
         logging.getLogger("serve.relay"),
         on_open=manager.request_started,
