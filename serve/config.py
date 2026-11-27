@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +41,27 @@ def _default_root() -> Path:
     if kaggle.is_dir():
         return kaggle
     return (Path.cwd() / ".serve").resolve()
+
+
+# Kaggle's scratch disk. It is not part of every image, so it is created on
+# demand and only used when it is actually roomier than the working disk.
+_SCRATCH = Path("/kaggle/tmp")
+
+
+def _big_dir(root: Path, state: Path) -> Path:
+    """Where weights and the Hugging Face cache go.
+
+    Kaggle caps the working disk at 20 GB, which a 20 GB checkpoint cannot
+    share with the install and the logs. The scratch disk is the node's own
+    storage and is usually far larger; fall back to the state dir when it is
+    missing or no roomier.
+    """
+    try:
+        _SCRATCH.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(_SCRATCH).free
+    except OSError:
+        return state
+    return _SCRATCH if free >= shutil.disk_usage(root).free else state
 
 
 @dataclass(frozen=True)
@@ -107,8 +129,7 @@ class Config:
         # cannot share with the install and the logs. /kaggle/tmp is much
         # larger (it is the node's scratch disk) and is where the big
         # downloads belong; only the small state stays in the working dir.
-        scratch = Path("/kaggle/tmp")
-        big = scratch if scratch.is_dir() else state
+        big = _big_dir(root, state)
         return cls(
             root=root,
             state_dir=state,

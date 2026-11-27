@@ -4,6 +4,7 @@ import logging
 import sys
 
 from serve.config import Config
+from serve.config import _big_dir
 from serve.runtime import RuntimeManager, version_matches
 from serve.util import exception_summary
 
@@ -112,3 +113,25 @@ def test_models_dir_can_move_off_the_working_disk(monkeypatch, tmp_path) -> None
     assert cfg.models_dir == tmp_path / "scratch" / "models"
     # The small state stays where the kernel writes it.
     assert cfg.state_dir == tmp_path / "serve-state"
+
+
+def test_big_downloads_use_the_scratch_disk(monkeypatch, tmp_path) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    scratch = tmp_path / "scratch"
+    monkeypatch.setattr("serve.config._SCRATCH", scratch)
+
+    assert _big_dir(root, root / "serve-state") == scratch
+    assert scratch.is_dir()
+
+
+def test_big_downloads_fall_back_without_a_scratch_disk(monkeypatch, tmp_path) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    # A path under a regular file cannot be created, which is what a missing
+    # and unmountable /kaggle/tmp looks like.
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    monkeypatch.setattr("serve.config._SCRATCH", blocker / "tmp")
+
+    assert _big_dir(root, root / "serve-state") == root / "serve-state"
