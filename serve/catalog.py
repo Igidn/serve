@@ -208,10 +208,11 @@ PRESETS: tuple[ModelSpec, ...] = (
             "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
             # 512 is the sm75 probe's chunk (half of a 1024-token context).
-            # A 2048 chunk cuts the step count 4x, but its activations leave
-            # 4.67 GiB for KV against the 4.66 GiB an 80k request needs, so
-            # the context is 75k here to keep a margin.
-            "--max-num-batched-tokens", "2048",
+            # A 2048 chunk halves the step count again, but its forward
+            # allocates 1.93 GiB of transient activation and the extensible
+            # KV cache then commits only 1.08 GiB, so 1024 is the largest
+            # chunk that still leaves a 75k context.
+            "--max-num-batched-tokens", "1024",
             # The vision tower is unused by the text endpoint.
             "--limit-mm-per-prompt", '{"image": 0}',
         ],
