@@ -165,12 +165,14 @@ PRESETS: tuple[ModelSpec, ...] = (
         kind="chat",
         engine="vllm",
         # The pinned fork. sm75 (Turing) needs the DSpark fp16 kernels, the
-        # pure-PyTorch RMSNorm fallback and the Humming expert path; no
-        # published nightly has them. Keep this at a full commit hash: the
-        # runtime compares the built wheel's +g<sha> against it.
+        # pure-PyTorch RMSNorm fallback, the Humming expert path and the
+        # vision port (bit-level bf16 rounding, block-diagonal SDPA, CPU
+        # encoder); no published nightly has them. Keep this at a full
+        # commit hash: the runtime compares the built wheel's +g<sha>
+        # against it.
         engine_version=(
             "git+https://github.com/Igidn/vllm.git@"
-            "3251c8bfe8964c9708b3b046d0e9c167f3e28a4e"
+            "771e541d78ffb15f9ca0555c10044c5fdec458be"
         ),
         size_gb=20.0,
         min_vram_gb=30.0,
@@ -213,7 +215,7 @@ PRESETS: tuple[ModelSpec, ...] = (
         ],
         notes=(
             "Inkling 2 Mini on 2xT4 through the pinned sm75 fork "
-            "(Igidn/vllm @ 3251c8bfe8), selected with "
+            "(Igidn/vllm @ 771e541d78), selected with "
             "SERVE_MODEL=inkling-2-mini-vllm. The runtime installs the fork "
             "with `uv pip install git+...` and refuses a wheel from any other "
             "commit. --enable-expert-parallel spreads the 128 experts over "
