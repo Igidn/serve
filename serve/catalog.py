@@ -176,7 +176,7 @@ PRESETS: tuple[ModelSpec, ...] = (
         min_vram_gb=30.0,
         tensor_parallel=2,
         dtype="float16",
-        max_model_len=81920,
+        max_model_len=75000,
         gpu_memory_utilization=0.98,
         extra_args=[
             # True expert parallelism: the 128 experts are spread over both
@@ -192,27 +192,25 @@ PRESETS: tuple[ModelSpec, ...] = (
             # against 37.5/53.3/192.8 without it.
             "--hf-overrides", '{"speculators_config": null}',
             # CUDA graphs are the single biggest win on T4 (9 -> 37.5 tok/s at
-            # n=1, 192.8 at n=8). Do not add --enforce-eager here. The
-            # deprecated shared knob also sets the prefill graph sizes, so
-            # size them for the chunk explicitly.
-            "--compilation-config",
-            '{"prefill_cudagraph_capture_token_sizes": [512, 1024, 2048],'
-            ' "decode_cudagraph_capture_request_sizes": [1, 2, 4, 8]}',
+            # n=1, 192.8 at n=8). Do not add --enforce-eager here. Prefill
+            # graphs are not worth their memory: a 2048-token capture costs
+            # ~4.1 GiB, and a 512-token one measured no faster than eager.
+            "--cudagraph-capture-sizes", "1", "2", "4", "8",
             # vLLM's custom all-reduce cannot register the graph-pool memory
-            # at 80k context (cudaIpcGetMemHandle fails with 'invalid
+            # at 75k context (cudaIpcGetMemHandle fails with 'invalid
             # argument' and the worker dies); NCCL is slower but stable.
             "--disable-custom-all-reduce",
             # Hot/cold KV: the GPU keeps the active session's blocks, and
             # blocks evicted from the GPU KV go to an 8 GiB CPU pool instead
             # of being dropped, so a session that comes back restores its
-            # prefix over PCIe (~0.3 s for 80k tokens) rather than re-running
+            # prefix over PCIe (~0.3 s for 75k tokens) rather than re-running
             # the prefill.
             "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
             # 512 is the sm75 probe's chunk (half of a 1024-token context).
             # A 2048 chunk cuts the step count 4x, but its activations leave
-            # 4.67 GiB for KV against the 4.97 GiB a 100k request needs, so
-            # the context is 80k here to make room.
+            # 4.67 GiB for KV against the 4.66 GiB an 80k request needs, so
+            # the context is 75k here to keep a margin.
             "--max-num-batched-tokens", "2048",
             # The vision tower is unused by the text endpoint.
             "--limit-mm-per-prompt", '{"image": 0}',
@@ -226,7 +224,7 @@ PRESETS: tuple[ModelSpec, ...] = (
             "both cards; TP2 covers attention and dense layers. The 20 GB "
             "NVFP4/MXFP8 checkpoint will not fit Kaggle's 20 GB working disk, "
             "but /kaggle/tmp has room. Throughput config: CUDA graphs on, "
-            "DSpark off, batch 8, 80k context, 2048-token prefill chunks. "
+            "DSpark off, batch 8, 75k context, 2048-token prefill chunks. "
             "Measured 37.5 / 53.3 / 192.8 tok/s at concurrency 1/4/8. The "
             "GGUF preset stays the default; this one is opt-in."
         ),
