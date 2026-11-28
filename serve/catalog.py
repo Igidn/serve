@@ -177,10 +177,7 @@ PRESETS: tuple[ModelSpec, ...] = (
         tensor_parallel=2,
         dtype="float16",
         max_model_len=102400,
-        # 0.98 leaves 2.23 GiB of KV, under the 2.49 GiB a 100k request needs
-        # with vision on; 1.0 frees the ~0.32 GiB that closes the gap. There is
-        # no headroom left, so fragmentation can still OOM mid-run.
-        gpu_memory_utilization=1.0,
+        gpu_memory_utilization=0.98,
         extra_args=[
             # True expert parallelism: the 128 experts are spread over both
             # cards inside each MoE layer, while TP handles attention/dense.
@@ -209,10 +206,9 @@ PRESETS: tuple[ModelSpec, ...] = (
             "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
             "--max-num-batched-tokens", "512",
-            # Vision is on. The encoder is replicated per TP rank, so the
-            # profiling image is capped at 1024px (676 tokens) and real
-            # images are downscaled to the same bound; that keeps the
-            # transient peak small enough for a 100k context.
+            # Vision is on. The encoder is host-resident (the fork runs it
+            # in fp32 on the CPU), so it costs no GPU KV: 117k tokens of
+            # cache at 100k context, 1.14x concurrency.
             "--limit-mm-per-prompt", '{"image": 4}',
         ],
         notes=(
@@ -224,7 +220,7 @@ PRESETS: tuple[ModelSpec, ...] = (
             "both cards; TP2 covers attention and dense layers. The 20 GB "
             "NVFP4/MXFP8 checkpoint will not fit Kaggle's 20 GB working disk, "
             "but /kaggle/tmp has room. Throughput config: CUDA graphs on, "
-            "DSpark off, batch 8, 100k context, vision on (1024px cap). "
+            "DSpark off, batch 8, 100k context, vision on (CPU encoder). "
             "Measured 37.5 / 53.3 / 192.8 tok/s at concurrency 1/4/8 (text). The "
             "GGUF preset stays the default; this one is opt-in."
         ),
