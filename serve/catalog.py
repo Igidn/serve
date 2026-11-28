@@ -192,8 +192,12 @@ PRESETS: tuple[ModelSpec, ...] = (
             # against 37.5/53.3/192.8 without it.
             "--hf-overrides", '{"speculators_config": null}',
             # CUDA graphs are the single biggest win on T4 (9 -> 37.5 tok/s at
-            # n=1, 192.8 at n=8). Do not add --enforce-eager here.
-            "--cudagraph-capture-sizes", "1", "2", "4", "8",
+            # n=1, 192.8 at n=8). Do not add --enforce-eager here. Prefill
+            # graphs are sized separately from decode: the token counts must
+            # cover the chunk size, or every chunk runs eager.
+            "--compilation-config",
+            '{"prefill_cudagraph_capture_token_sizes": [512, 1024, 2048],'
+            ' "decode_cudagraph_capture_request_sizes": [1, 2, 4, 8]}',
             # vLLM's custom all-reduce cannot register the graph-pool memory
             # at 100k context (cudaIpcGetMemHandle fails with 'invalid
             # argument' and the worker dies); NCCL is slower but stable.
@@ -205,7 +209,11 @@ PRESETS: tuple[ModelSpec, ...] = (
             # than re-running the prefill.
             "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
-            "--max-num-batched-tokens", "512",
+            # 512 was the sm75 probe's chunk (half of a 1024-token context).
+            # At 100k it means 195 sequential forwards per long prompt, each
+            # a ~64-row expert GEMM; 2048 cuts the step count 4x and gives the
+            # MoE a shape the T4 can actually fill.
+            "--max-num-batched-tokens", "2048",
             # The vision tower is unused by the text endpoint.
             "--limit-mm-per-prompt", '{"image": 0}',
         ],
