@@ -192,8 +192,14 @@ PRESETS: tuple[ModelSpec, ...] = (
             # against 37.5/53.3/192.8 without it.
             "--hf-overrides", '{"speculators_config": null}',
             # CUDA graphs are the single biggest win on T4 (9 -> 37.5 tok/s at
-            # n=1, 192.8 at n=8). Do not add --enforce-eager here.
-            "--cudagraph-capture-sizes", "1", "2", "4", "8",
+            # n=1, 192.8 at n=8). Do not add --enforce-eager here. The
+            # deprecated shared knob also sets the prefill graph sizes, so
+            # size them for the chunk explicitly: 512 is memory-neutral at
+            # 100k context, a 2048 chunk is not (it leaves 4.67 GiB for KV,
+            # under the 4.97 GiB one full-length request needs).
+            "--compilation-config",
+            '{"prefill_cudagraph_capture_token_sizes": [512],'
+            ' "decode_cudagraph_capture_request_sizes": [1, 2, 4, 8]}',
             # vLLM's custom all-reduce cannot register the graph-pool memory
             # at 100k context (cudaIpcGetMemHandle fails with 'invalid
             # argument' and the worker dies); NCCL is slower but stable.
@@ -205,11 +211,10 @@ PRESETS: tuple[ModelSpec, ...] = (
             # than re-running the prefill.
             "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
-            # 512 was the sm75 probe's chunk (half of a 1024-token context).
-            # At 100k it means 195 sequential forwards per long prompt, each
-            # a ~64-row expert GEMM; 2048 cuts the step count 4x and gives the
-            # MoE a shape the T4 can actually fill.
-            "--max-num-batched-tokens", "2048",
+            # 512 is the sm75 probe's chunk (half of a 1024-token context).
+            # A 2048 chunk would cut the step count 4x, but its activations
+            # leave 4.67 GiB for KV against the 4.97 GiB a 100k request needs.
+            "--max-num-batched-tokens", "512",
             # The vision tower is unused by the text endpoint.
             "--limit-mm-per-prompt", '{"image": 0}',
         ],
