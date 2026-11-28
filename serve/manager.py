@@ -369,6 +369,7 @@ class ModelManager:
                 spec,
                 source,
                 self.cfg.engine_port,
+                python=self.cfg.runtime_python,
                 state_dir=self.cfg.state_dir,
                 draft=self.catalog.draft_file(spec, self.cfg.models_dir),
             )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import os
+import re
 import shutil
 import sys
 from collections import deque
@@ -38,6 +39,54 @@ def installed_version(package: str) -> str | None:
         return importlib.metadata.version(package)
     except importlib.metadata.PackageNotFoundError:
         return None
+
+
+def _normalize_dist(name: str) -> str:
+    """PEP 503 name normalisation, so ``vllm-omni`` == ``vllm_omni``."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _dist_name_version(metadata: Path) -> tuple[str, str] | None:
+    """Read ``Name``/``Version`` from a ``*.dist-info/METADATA`` file.
+
+    Parsing the file rather than the directory name is unambiguous: both the
+    name and the version may contain dots and dashes (``vllm`` at
+    ``0.1.dev1+g771e541d``), so the ``.dist-info`` suffix cannot be split
+    reliably.
+    """
+    name = version = None
+    try:
+        with metadata.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("Name:"):
+                    name = line.split(":", 1)[1].strip()
+                elif line.startswith("Version:"):
+                    version = line.split(":", 1)[1].strip()
+                elif not line.strip():  # headers end at the first blank line
+                    break
+    except OSError:
+        return None
+    return (name, version) if name and version else None
+
+
+def installed_in(site_dirs: list[Path], package: str) -> str | None:
+    """Version of ``package`` inside the given ``site-packages`` directories.
+
+    The engine may run under a different interpreter than serve itself (a
+    persistent venv on Kaggle), so the running process's metadata cannot see
+    it; read the venv's installed distributions off disk instead.
+    """
+    want = _normalize_dist(package)
+    for site in site_dirs:
+        try:
+            dist_infos = list(site.glob("*.dist-info"))
+        except OSError:
+            continue
+        for dist_info in dist_infos:
+            found = _dist_name_version(dist_info / "METADATA")
+            if found and _normalize_dist(found[0]) == want:
+                return found[1]
+    return None
 
 
 def version_matches(want: str, have: str | None) -> bool:
@@ -99,7 +148,7 @@ class RuntimeManager:
                 error=self._errors.get(engine),
             )
         packages = PACKAGE_FOR_ENGINE.get(engine, ())
-        versions = {p: installed_version(p) for p in packages}
+        versions = {p: self._installed(p) for p in packages}
         installed = all(versions.values()) if versions else False
         return RuntimeState(
             engine=engine,
@@ -116,6 +165,17 @@ class RuntimeManager:
         return list(self._lines)[-limit:]
 
     # -- install -----------------------------------------------------------
+
+    def _installed(self, package: str) -> str | None:
+        """Version of ``package`` in the environment the engine will use.
+
+        With a persistent venv the engine runs from the venv, so only the
+        venv's packages count; the image's own vLLM is irrelevant. Without a
+        venv the running interpreter is the runtime.
+        """
+        if self.cfg.venv_dir is None:
+            return installed_version(package)
+        return installed_in(self.cfg.runtime_site_packages, package)
 
     async def ensure(self, engine: str, version: str | None = None) -> None:
         if self.status(engine, version).installed:
@@ -171,7 +231,7 @@ class RuntimeManager:
 
         default = self.cfg.omni_version if engine == "vllm-omni" else self.cfg.vllm_version
         want = version or default
-        have = installed_version("vllm")
+        have = self._installed("vllm")
         if not version_matches(want, have):
             self._emit(f"vllm {have or 'is missing'}, want {want}; reinstalling")
             await self._ensure_install(engine, reinstall=True, version=version)
@@ -185,10 +245,10 @@ class RuntimeManager:
             ok, output = await self.verify()
             if not ok:
                 raise RuntimeError(
-                    f"vllm {installed_version('vllm')} is installed but cannot be imported:\n"
+                    f"vllm {self._installed('vllm')} is installed but cannot be imported:\n"
                     + output
                 )
-        self._verified[engine] = installed_version("vllm") or want
+        self._verified[engine] = self._installed("vllm") or want
 
     async def verify(self) -> tuple[bool, str]:
         """Run the engine CLI's import stack in a throwaway process.
@@ -197,11 +257,11 @@ class RuntimeManager:
         arguments, so ``serve --help`` reproduces exactly what the engine does
         at startup, using the same interpreter the engine will use.
         """
-        executable = vllm_executable(sys.executable)
+        executable = vllm_executable(self.cfg.runtime_python)
         argv = (
             [executable, "serve", "--help"]
             if executable
-            else [sys.executable, "-c", IMPORT_PROBE]
+            else [self.cfg.runtime_python, "-c", IMPORT_PROBE]
         )
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -249,6 +309,7 @@ class RuntimeManager:
                 self._emit(f"llama.cpp {self.cfg.llamacpp_build} is ready at {found}")
                 return
             await self._ensure_uv()
+            await self._ensure_venv()
             steps = self._commands(engine, reinstall=reinstall, version=version)
             extra = self._build_env(version)
             for argv in steps:
@@ -270,7 +331,7 @@ class RuntimeManager:
     def _commands(
         self, engine: str, reinstall: bool = False, version: str | None = None
     ) -> list[list[str]]:
-        python = sys.executable
+        python = self.cfg.runtime_python
         uv = shutil.which("uv") or str(Path(sys.executable).with_name("uv"))
         steps: list[list[str]] = []
         if reinstall:
@@ -279,7 +340,12 @@ class RuntimeManager:
             # vLLM installed by pip, so a plain reinstall can leave modules
             # from the image behind and keep the import broken.
             packages = ["vllm"] if engine == "vllm" else ["vllm", "vllm-omni"]
-            steps.append([python, "-m", "pip", "uninstall", "-y", *packages])
+            if self.cfg.venv_dir is not None:
+                # A uv-created venv has no pip; uninstall through uv all the
+                # same, pointed at the venv's interpreter.
+                steps.append([uv, "pip", "uninstall", "--python", python, *packages])
+            else:
+                steps.append([python, "-m", "pip", "uninstall", "-y", *packages])
         default = self.cfg.omni_version if engine == "vllm-omni" else self.cfg.vllm_version
         want = version or default
         git = want.startswith("git+")
@@ -315,6 +381,35 @@ class RuntimeManager:
             local = Path(sys.executable).with_name("uv")
             if not local.is_file():
                 raise RuntimeError("uv was installed but is not on PATH")
+
+    async def _ensure_venv(self) -> None:
+        """Create the persistent engine venv on first use.
+
+        The venv lives on Kaggle's working disk so the "persistence" setting
+        keeps the multi-GB engine install between sessions; later runs find
+        ``bin/python`` already there and skip straight to the version check.
+
+        ``--system-site-packages`` lets the venv inherit the image's heavy
+        packages (torch and friends) instead of re-downloading them, so a
+        first run — or any run with persistence off, where the venv is wiped
+        each session — costs about what the old system-python install did.
+        Only the fork and anything the image lacks land in the venv, and that
+        is exactly what persists.
+        """
+        venv = self.cfg.venv_dir
+        if venv is None:
+            return
+        if (venv / "bin" / "python").is_file():
+            return
+        await self._ensure_uv()
+        uv = shutil.which("uv") or str(Path(sys.executable).with_name("uv"))
+        self._emit(f"creating the engine venv at {venv}")
+        # Seed the venv from the interpreter running serve, so it matches the
+        # image (CUDA, glibc) the node actually has.
+        await self._run(
+            [uv, "venv", str(venv), "--python", sys.executable, "--system-site-packages"]
+        )
+        self._emit(f"venv ready at {venv}")
 
     async def _check_space(self, engine: str) -> None:
         need = {"vllm": 12, "vllm-omni": 17, "llamacpp": 2}[engine]

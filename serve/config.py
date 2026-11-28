@@ -78,6 +78,11 @@ class Config:
     models_dir: Path
     logs_dir: Path
     hf_home: Path
+    # Persistent virtualenv that holds the engine (vLLM) and its packages.
+    # On Kaggle it lives on the working disk, so the "persistence" setting
+    # keeps the multi-GB install between sessions and the ~4 min reinstall is
+    # skipped. ``None`` uses the running interpreter (the Pi, the test suite).
+    venv_dir: Path | None
     engine_port: int
     idle_timeout: float
     vllm_version: str
@@ -130,6 +135,21 @@ class Config:
         # larger (it is the node's scratch disk) and is where the big
         # downloads belong; only the small state stays in the working dir.
         big = _big_dir(root, state)
+        # The engine install is the one thing worth persisting: it is several
+        # GB and takes minutes, and the working disk is the only part of a
+        # Kaggle run the "persistence" setting keeps. An explicit
+        # SERVE_VENV_DIR overrides the default; setting it to a sentinel such
+        # as "none"/"off"/"system" opts out entirely and installs into the
+        # running interpreter, exactly as before. Elsewhere there is no venv.
+        venv_override = _str("SERVE_VENV_DIR", "")
+        if venv_override.lower() in {"none", "off", "system", "0", "false"}:
+            venv_dir: Path | None = None
+        elif venv_override:
+            venv_dir = Path(venv_override).expanduser()
+        elif on_kaggle:
+            venv_dir = state / "venv"
+        else:
+            venv_dir = None
         return cls(
             root=root,
             state_dir=state,
@@ -140,6 +160,7 @@ class Config:
             hf_home=Path(
                 _str("HF_HOME", str(big / "serve-hf"))
             ).expanduser(),
+            venv_dir=venv_dir,
             engine_port=_int("SERVE_ENGINE_PORT", 8001),
             idle_timeout=_float("SERVE_IDLE_TIMEOUT", 600.0),
             vllm_version=_str("SERVE_VLLM_VERSION", "0.32.0"),
@@ -177,6 +198,27 @@ class Config:
         )
 
     # -- derived paths -----------------------------------------------------
+
+    @property
+    def runtime_python(self) -> str:
+        """The interpreter the engine runs under and that has vLLM installed.
+
+        With a persistent venv this is ``<venv>/bin/python``; otherwise it is
+        the interpreter running serve itself.
+        """
+        if self.venv_dir is not None:
+            return str(self.venv_dir / "bin" / "python")
+        return sys.executable
+
+    @property
+    def runtime_site_packages(self) -> list[Path]:
+        """The venv's ``site-packages`` directories, or empty without a venv."""
+        if self.venv_dir is None:
+            return []
+        try:
+            return sorted(self.venv_dir.glob("lib/python*/site-packages"))
+        except OSError:
+            return []
 
     @property
     def custom_models_file(self) -> Path:

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
+from pathlib import Path
 
 from serve.config import Config
 from serve.config import _big_dir
-from serve.runtime import RuntimeManager, version_matches
+from serve.runtime import RuntimeManager, installed_in, version_matches
 from serve.util import exception_summary
 
 CRASH = """\
@@ -135,3 +137,138 @@ def test_big_downloads_fall_back_without_a_scratch_disk(monkeypatch, tmp_path) -
     monkeypatch.setattr("serve.config._SCRATCH", blocker / "tmp")
 
     assert _big_dir(root, root / "serve-state") == root / "serve-state"
+
+
+def test_runtime_python_is_the_running_interpreter_without_a_venv(cfg) -> None:
+    # No venv (the Pi, the test suite): the engine runs under serve itself.
+    assert cfg.venv_dir is None
+    assert cfg.runtime_python == sys.executable
+    assert cfg.runtime_site_packages == []
+
+
+def test_venv_can_be_opted_out_to_match_the_old_behaviour(monkeypatch, tmp_path) -> None:
+    # "none"/"off"/"system" force the pre-venv path: install into the running
+    # interpreter, uninstall with `python -m pip`, no venv anywhere.
+    for sentinel in ("none", "off", "system"):
+        monkeypatch.setenv("SERVE_WORK_DIR", str(tmp_path))
+        monkeypatch.setenv("SERVE_VENV_DIR", sentinel)
+        cfg = Config.from_env()
+
+        assert cfg.venv_dir is None
+        assert cfg.runtime_python == sys.executable
+
+        runtime = RuntimeManager(cfg, logging.getLogger("test"))
+        forced = runtime._commands("vllm", reinstall=True)
+        assert forced[0][:5] == [sys.executable, "-m", "pip", "uninstall", "-y"]
+        assert "vllm" in forced[0]
+        # The install step targets the running interpreter, not a venv.
+        assert forced[-1][forced[-1].index("--python") + 1] == sys.executable
+
+
+def test_venv_dir_override_keeps_the_engine_install(monkeypatch, tmp_path) -> None:
+    venv = tmp_path / "serve-venv"
+    monkeypatch.setenv("SERVE_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("SERVE_VENV_DIR", str(venv))
+
+    cfg = Config.from_env()
+
+    assert cfg.venv_dir == venv
+    assert cfg.runtime_python == str(venv / "bin" / "python")
+    # Nothing is installed until the venv is created, so no site-packages yet.
+    assert cfg.runtime_site_packages == []
+
+
+def test_installed_in_reads_the_venv_metadata(tmp_path) -> None:
+    site = tmp_path / "lib" / "python3.12" / "site-packages"
+    dist = site / "vllm-0.1.dev1+g771e541d.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: vllm\nVersion: 0.1.dev1+g771e541d\n\nbody\n"
+    )
+
+    assert installed_in([site], "vllm") == "0.1.dev1+g771e541d"
+    # Normalisation: the distribution name may use underscores or dots.
+    assert installed_in([site], "VLLM") == "0.1.dev1+g771e541d"
+    assert installed_in([site], "torch") is None
+
+
+def test_reinstall_targets_the_venv_python(monkeypatch, tmp_path) -> None:
+    venv = tmp_path / "serve-venv"
+    monkeypatch.setenv("SERVE_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("SERVE_VENV_DIR", str(venv))
+    cfg = Config.from_env()
+
+    runtime = RuntimeManager(cfg, logging.getLogger("test"))
+    forced = runtime._commands("vllm", reinstall=True)
+
+    # A uv-created venv has no pip, so the uninstall goes through uv and is
+    # pointed at the venv's interpreter rather than the running one.
+    assert Path(forced[0][0]).name == "uv"
+    assert forced[0][1:4] == ["pip", "uninstall", "--python"]
+    assert forced[0][4] == cfg.runtime_python
+    assert "--python" in forced[-1]
+    assert forced[-1][forced[-1].index("--python") + 1] == cfg.runtime_python
+
+
+def test_existing_venv_is_reused_without_reinstalling(monkeypatch, tmp_path) -> None:
+    # Persistence ON: the venv (with the right fork already installed) is
+    # there, so prepare() must verify and return without installing anything.
+    venv = tmp_path / "serve-venv"
+    site = venv / "lib" / "python3.12" / "site-packages"
+    dist = site / "vllm-0.1.dev1+g771e541d.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: vllm\nVersion: 0.1.dev1+g771e541d\n\nbody\n"
+    )
+    monkeypatch.setenv("SERVE_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("SERVE_VENV_DIR", str(venv))
+    cfg = Config.from_env()
+
+    runtime = RuntimeManager(cfg, logging.getLogger("test"))
+
+    async def fake_verify():
+        return True, "import ok"
+
+    async def no_install(*args, **kwargs):
+        raise AssertionError("an existing venv must not be reinstalled")
+
+    monkeypatch.setattr(runtime, "verify", fake_verify)
+    monkeypatch.setattr(runtime, "_ensure_install", no_install)
+
+    pin = "git+https://github.com/Igidn/vllm.git@771e541d78ffb15f9ca0555c10044c5fdec458be"
+    asyncio.run(runtime.prepare("vllm", version=pin))
+
+    # The venv's version matched the pin, so it was used as-is.
+    assert runtime._verified["vllm"] == "0.1.dev1+g771e541d"
+
+
+def test_missing_venv_installs_from_scratch(monkeypatch, tmp_path) -> None:
+    # Persistence OFF: no venv yet, so prepare() must install (which creates
+    # the venv first) rather than failing.
+    monkeypatch.setenv("SERVE_WORK_DIR", str(tmp_path))
+    monkeypatch.setenv("SERVE_VENV_DIR", str(tmp_path / "serve-venv"))
+    cfg = Config.from_env()
+
+    runtime = RuntimeManager(cfg, logging.getLogger("test"))
+    calls: list[str] = []
+
+    async def fake_verify():
+        return True, "import ok"
+
+    async def fake_install(engine, reinstall=False, version=None):
+        calls.append(engine)
+        # Simulate the install having populated the venv.
+        site = cfg.venv_dir / "lib" / "python3.12" / "site-packages"
+        dist = site / "vllm-0.1.dev1+g771e541d.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: vllm\nVersion: 0.1.dev1+g771e541d\n\n"
+        )
+
+    monkeypatch.setattr(runtime, "verify", fake_verify)
+    monkeypatch.setattr(runtime, "_ensure_install", fake_install)
+
+    pin = "git+https://github.com/Igidn/vllm.git@771e541d78ffb15f9ca0555c10044c5fdec458be"
+    asyncio.run(runtime.prepare("vllm", version=pin))
+
+    assert calls == ["vllm"]
