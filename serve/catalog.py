@@ -160,8 +160,8 @@ PRESETS: tuple[ModelSpec, ...] = (
     ),
     ModelSpec(
         key="inkling-2-mini-vllm",
-        label="Inkling 2 Mini Abliterated (vLLM EP2, 2xT4)",
-        repo="aday777/Inkling-2-Mini-Abliterated-NVFP4",
+        label="Inkling 2 Mini (vLLM EP2, 2xT4)",
+        repo="thinkingmachines/Inkling-2-Mini",
         kind="chat",
         engine="vllm",
         # The pinned fork. sm75 (Turing) needs the DSpark fp16 kernels, the
@@ -174,7 +174,7 @@ PRESETS: tuple[ModelSpec, ...] = (
             "git+https://github.com/Igidn/vllm.git@"
             "771e541d78ffb15f9ca0555c10044c5fdec458be"
         ),
-        size_gb=20.2,
+        size_gb=20.0,
         min_vram_gb=30.0,
         tensor_parallel=2,
         dtype="float16",
@@ -214,23 +214,17 @@ PRESETS: tuple[ModelSpec, ...] = (
             "--limit-mm-per-prompt", '{"image": 4}',
         ],
         notes=(
-            "Abliterated (refusal-reduced) Inkling 2 Mini on 2xT4 through the "
-            "pinned sm75 fork (Igidn/vllm @ 771e541d78), selected with "
+            "Inkling 2 Mini on 2xT4 through the pinned sm75 fork "
+            "(Igidn/vllm @ 771e541d78), selected with "
             "SERVE_MODEL=inkling-2-mini-vllm. The runtime installs the fork "
             "with `uv pip install git+...` and refuses a wheel from any other "
-            "commit. This is the aday777 NVFP4 build: same inkling2_loop "
-            "architecture as the base, experts still NVFP4 (layers 0-19) / "
-            "MXFP8 (layers 20-23), so it loads on the fork unchanged; only the "
-            "refusal-subspace weights differ. It is public (apache-2.0), so no "
-            "HF token or gate acceptance is needed. --enable-expert-parallel "
-            "spreads the 128 experts over both cards; TP2 covers attention and "
-            "dense layers. The ~20 GB NVFP4/MXFP8 checkpoint will not fit "
-            "Kaggle's 20 GB working disk, but /kaggle/tmp has room. Throughput "
-            "config: CUDA graphs on, DSpark off, batch 8, 100k context, vision "
-            "on (CPU encoder). Measured on the base build at 37.5 / 53.3 / "
-            "192.8 tok/s at concurrency 1/4/8 (text). The GGUF preset stays "
-            "the default; this one is opt-in. Safety alignment is substantially "
-            "reduced: put your own moderation in front of it."
+            "commit. --enable-expert-parallel spreads the 128 experts over "
+            "both cards; TP2 covers attention and dense layers. The 20 GB "
+            "NVFP4/MXFP8 checkpoint will not fit Kaggle's 20 GB working disk, "
+            "but /kaggle/tmp has room. Throughput config: CUDA graphs on, "
+            "DSpark off, batch 8, 100k context, vision on (CPU encoder). "
+            "Measured 37.5 / 53.3 / 192.8 tok/s at concurrency 1/4/8 (text). The "
+            "GGUF preset stays the default; this one is opt-in."
         ),
     ),
     ModelSpec(

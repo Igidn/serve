@@ -13,7 +13,7 @@ def test_every_preset_is_valid() -> None:
 def test_vllm_inkling_preset_pins_the_fork_and_drops_speculation(monkeypatch) -> None:
     monkeypatch.setattr("serve.catalog.shutil.which", lambda name: "/usr/local/bin/vllm")
     spec = next(s for s in PRESETS if s.key == "inkling-2-mini-vllm")
-    argv = build_argv(spec, "aday777/Inkling-2-Mini-Abliterated-NVFP4", 8001)
+    argv = build_argv(spec, "thinkingmachines/Inkling-2-Mini", 8001)
     joined = " ".join(argv)
 
     # A fork pin, not a channel: the runtime installs it with git+ and will
