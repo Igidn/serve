@@ -94,3 +94,40 @@ def test_load_requires_unloading_another_model(cfg) -> None:
     else:
         raise AssertionError("expected a conflict")
     manager._assert_can_load(Catalog(cfg.custom_models_file).get("sdxl-base"), replace=True)
+
+
+def test_load_overlaps_the_download_with_the_install(cfg, monkeypatch) -> None:
+    """The 20 GB fetch must not wait for the multi-minute engine install."""
+    events: list[str] = []
+
+    class SlowRuntime(FakeRuntime):
+        async def prepare(self, engine, version=None):
+            events.append("prepare:start")
+            await asyncio.sleep(0.02)
+            events.append("prepare:end")
+
+    async def fake_download(spec, dest, cfg_, log, on_progress, repo=None, patterns=None):
+        events.append("download:start")
+        await asyncio.sleep(0.02)
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        (Path(dest) / "config.json").write_text("{}")
+        events.append("download:end")
+
+    monkeypatch.setattr("serve.manager.download_snapshot", fake_download)
+    manager = ModelManager(
+        cfg, Catalog(cfg.custom_models_file), SlowRuntime(), logging.getLogger("test")
+    )
+    spec = ModelSpec(
+        key="overlap-test",
+        label="Overlap test",
+        repo="owner/overlap",
+        kind="chat",
+        engine="vllm",
+    )
+
+    asyncio.run(manager._load(spec))
+
+    # Both must be in flight at the same time: each starts before the other
+    # finishes, so the fetch hides under the install instead of following it.
+    assert events.index("download:start") < events.index("prepare:end")
+    assert events.index("prepare:start") < events.index("download:end")

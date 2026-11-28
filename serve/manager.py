@@ -296,31 +296,62 @@ class ModelManager:
             self.bytes_done = 0
             self.bytes_total = None
 
-            self.stage = f"preparing {spec.engine}"
-            await self.runtime.prepare(
-                spec.engine, version=self.cfg.vllm_source or spec.engine_version
-            )
-
-            self.stage = "locating model weights"
+            # The install and the download touch different disks (site-packages
+            # on the working disk, weights under /kaggle/tmp) and neither reads
+            # the other, so run them together: the 20 GB fetch hides under the
+            # ~4 min the vLLM install takes.
             source, local = self.catalog.source_for(spec, self.cfg.models_dir)
+            fetch: asyncio.Task | None = None
             if local is None:
                 dest = self.catalog.download_dir(spec, self.cfg.models_dir)
                 self.stage = f"downloading {spec.repo}"
-                await download_snapshot(
-                    spec,
-                    dest,
-                    self.cfg,
-                    self.log,
-                    self._set_progress,
+                fetch = asyncio.create_task(
+                    download_snapshot(
+                        spec,
+                        dest,
+                        self.cfg,
+                        self.log,
+                        self._set_progress,
+                    )
                 )
+
+                def _failed(task: asyncio.Task) -> None:
+                    # The install runs for minutes; surface a download that
+                    # died early (no space, bad repo) instead of waiting out
+                    # the install first. `await fetch` below still re-raises.
+                    if not task.cancelled() and task.exception() is not None:
+                        self.log.warning(
+                            "model download failed while %s was installing: %s",
+                            spec.engine,
+                            task.exception(),
+                        )
+
+                fetch.add_done_callback(_failed)
+
+            self.stage = f"preparing {spec.engine}"
+            try:
+                await self.runtime.prepare(
+                    spec.engine, version=self.cfg.vllm_source or spec.engine_version
+                )
+            except BaseException:
+                if fetch is not None:
+                    fetch.cancel()
+                raise
+
+            if fetch is None:
+                self.stage = "locating model weights"
+            else:
+                self.stage = f"downloading {spec.repo}"
+                await fetch
                 source, local = self.catalog.source_for(spec, self.cfg.models_dir)
-            elif (
+
+            if local is not None and (
                 spec.engine != "llamacpp"
                 and self.cfg.stage_models
                 and staging.is_network_mount(local)
             ):
                 source, local = await self._stage_weights(spec, local)
-            else:
+            elif local is not None:
                 self.stage = f"using local weights at {local}"
 
             if spec.draft_repo:
