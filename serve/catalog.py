@@ -176,7 +176,7 @@ PRESETS: tuple[ModelSpec, ...] = (
         min_vram_gb=30.0,
         tensor_parallel=2,
         dtype="float16",
-        max_model_len=102400,
+        max_model_len=81920,
         gpu_memory_utilization=0.98,
         extra_args=[
             # True expert parallelism: the 128 experts are spread over both
@@ -206,8 +206,11 @@ PRESETS: tuple[ModelSpec, ...] = (
             "--kv-offloading-size", "8",
             "--max-num-seqs", "8",
             "--max-num-batched-tokens", "512",
-            # The vision tower is unused by the text endpoint.
-            "--limit-mm-per-prompt", '{"image": 0}',
+            # Vision is on: the encoder is replicated per TP rank and its
+            # warmup peak takes the KV budget, so the context is 80k. A 100k
+            # request needs 2.49 GiB of KV against 2.23 GiB available (max
+            # model length 85888 on the 2xT4 probe).
+            "--limit-mm-per-prompt", '{"image": 4}',
         ],
         notes=(
             "Inkling 2 Mini on 2xT4 through the pinned sm75 fork "
@@ -218,8 +221,8 @@ PRESETS: tuple[ModelSpec, ...] = (
             "both cards; TP2 covers attention and dense layers. The 20 GB "
             "NVFP4/MXFP8 checkpoint will not fit Kaggle's 20 GB working disk, "
             "but /kaggle/tmp has room. Throughput config: CUDA graphs on, "
-            "DSpark off, batch 8, 100k context (125k tokens of KV cache). "
-            "Measured 37.5 / 53.3 / 192.8 tok/s at concurrency 1/4/8. The "
+            "DSpark off, batch 8, 80k context, vision on. "
+            "Measured 37.5 / 53.3 / 192.8 tok/s at concurrency 1/4/8 (text). The "
             "GGUF preset stays the default; this one is opt-in."
         ),
     ),

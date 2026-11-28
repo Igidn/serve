@@ -27,7 +27,7 @@ def test_vllm_inkling_preset_pins_the_fork_and_drops_speculation(monkeypatch) ->
     # Throughput config: graphs on, DSpark off.
     assert "--enforce-eager" not in argv
     assert "--speculative-config" not in argv
-    assert spec.max_model_len == 102400
+    assert spec.max_model_len == 81920
 
 
 def test_chat_command_carries_t4_settings(monkeypatch) -> None:
