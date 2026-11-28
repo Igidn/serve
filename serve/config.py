@@ -182,7 +182,7 @@ class Config:
             allow_exit=_bool("SERVE_ALLOW_EXIT", on_kaggle),
             max_model_len_cap=_int("SERVE_MAX_MODEL_LEN", 32768),
             stage_models=_bool("SERVE_STAGE_MODELS", True),
-            model_key=_str("SERVE_MODEL", "qwen3.8-27b-gguf"),
+            model_key=_str("SERVE_MODEL", "inkling-2-mini-vllm"),
             relay_url=_str("SERVE_RELAY_URL", "ws://127.0.0.1:8787/kaggle"),
             relay_token=os.environ.get("SERVE_RELAY_TOKEN") or None,
             pi_http_host=_str("SERVE_PI_HTTP_HOST", "0.0.0.0"),
