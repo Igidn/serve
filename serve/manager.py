@@ -53,11 +53,14 @@ async def download_snapshot(
     on_progress,
     repo: str | None = None,
     patterns: list[str] | None = None,
+    expected: str | None = None,
 ) -> Path:
     """Fetch the files that ``patterns`` selects from ``repo`` into ``dest``.
 
     Defaults to the spec's own repo and file list; the drafter passes its own
-    so a second repository can land beside the target.
+    so a second repository can land beside the target. ``expected`` overrides
+    the post-download sanity check (a LoRA adapter has adapter_config.json,
+    not the target's config.json).
     """
     dest.mkdir(parents=True, exist_ok=True)
     repo = repo or spec.repo
@@ -100,10 +103,14 @@ async def download_snapshot(
         await poller
 
     on_progress(dir_size(dest), total)
-    if not Catalog.is_checkpoint(dest, spec):
-        expected = "a .gguf file" if spec.engine == "llamacpp" else "config.json"
+    if expected is not None:
+        ok = (dest / expected).is_file()
+    else:
+        ok = Catalog.is_checkpoint(dest, spec)
+    if not ok:
+        want = expected or ("a .gguf file" if spec.engine == "llamacpp" else "config.json")
         raise RuntimeError(
-            f"{repo} was downloaded but has no {expected}; it may not be a full checkpoint"
+            f"{repo} was downloaded but has no {want}; it may not be a full checkpoint"
         )
     return dest
 
@@ -493,6 +500,7 @@ class ModelManager:
             on_progress or self._set_progress,
             repo=spec.lora_repo,
             patterns=spec.lora_files,
+            expected="adapter_config.json",
         )
 
     async def _stage_weights(self, spec: ModelSpec, local: Path) -> tuple[str, Path]:
