@@ -252,6 +252,13 @@ class ModelManager:
                             bytes_done=done, bytes_total=total or job.get("bytes_total")
                         ),
                     )
+                if spec.lora_repo:
+                    await self._ensure_lora(
+                        spec,
+                        on_progress=lambda done, total: job.update(
+                            bytes_done=done, bytes_total=total or job.get("bytes_total")
+                        ),
+                    )
                 job["state"] = "done"
                 self._sizes.pop(key, None)
             except Exception as exc:
@@ -358,6 +365,10 @@ class ModelManager:
                 self.stage = f"downloading drafter {spec.draft_repo}"
                 await self._ensure_draft(spec)
 
+            if spec.lora_repo:
+                self.stage = f"downloading lora {spec.lora_repo}"
+                await self._ensure_lora(spec)
+
             self.source = source
             self.bytes_total = None
             self.progress = None
@@ -372,6 +383,7 @@ class ModelManager:
                 python=self.cfg.runtime_python,
                 state_dir=self.cfg.state_dir,
                 draft=self.catalog.draft_file(spec, self.cfg.models_dir),
+                lora=self.catalog.lora_path(spec, self.cfg.models_dir),
             )
             self.stage = "starting engine"
             engine = EngineProcess(
@@ -465,6 +477,22 @@ class ModelManager:
             on_progress or self._set_progress,
             repo=spec.draft_repo,
             patterns=spec.draft_files,
+        )
+
+    async def _ensure_lora(self, spec: ModelSpec, on_progress=None) -> None:
+        """Fetch the LoRA adapter once, into its own subdirectory."""
+        dest = self.catalog.lora_dir(spec, self.cfg.models_dir)
+        if self.catalog.lora_path(spec, self.cfg.models_dir) is not None:
+            return
+        self.log.info("downloading lora %s → %s", spec.lora_repo, dest)
+        await download_snapshot(
+            spec,
+            dest,
+            self.cfg,
+            self.log,
+            on_progress or self._set_progress,
+            repo=spec.lora_repo,
+            patterns=spec.lora_files,
         )
 
     async def _stage_weights(self, spec: ModelSpec, local: Path) -> tuple[str, Path]:

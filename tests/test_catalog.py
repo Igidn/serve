@@ -29,6 +29,17 @@ def test_vllm_inkling_preset_pins_the_fork_and_drops_speculation(monkeypatch) ->
     assert "--speculative-config" not in argv
     assert spec.max_model_len == 102400
 
+    # The pi LoRA is wired on when its adapter has been downloaded, selected by
+    # name; without a local adapter the base serves unchanged.
+    assert "--enable-lora" not in argv
+    lora_argv = build_argv(
+        spec, "thinkingmachines/Inkling-2-Mini", 8001, lora="/models/lora"
+    )
+    assert "--enable-lora" in lora_argv
+    assert lora_argv[lora_argv.index("--max-lora-rank") + 1] == "32"
+    assert lora_argv[lora_argv.index("--lora-modules") + 1] == "inkling-pi=/models/lora"
+    assert spec.lora_name == "inkling-pi"
+
 
 def test_chat_command_carries_t4_settings(monkeypatch) -> None:
     monkeypatch.setattr("serve.catalog.shutil.which", lambda name: "/usr/local/bin/vllm")

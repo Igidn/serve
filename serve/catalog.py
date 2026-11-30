@@ -55,6 +55,12 @@ class ModelSpec:
     # friends) still come from extra_args; only the file is wired up here.
     draft_repo: str = ""
     draft_files: list[str] = field(default_factory=list)
+    # Optional LoRA adapter, fetched from its own repo into <model dir>/lora.
+    # The engine flags that turn it on (--enable-lora, --lora-modules) are
+    # wired up here; lora_name is the id requests use to select the adapter.
+    lora_repo: str = ""
+    lora_files: list[str] = field(default_factory=list)
+    lora_name: str = ""
     min_vram_gb: float = 0.0
     notes: str = ""
     builtin: bool = True
@@ -70,6 +76,8 @@ class ModelSpec:
             raise ValueError("repo must look like 'owner/name'")
         if self.draft_repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", self.draft_repo):
             raise ValueError("draft_repo must look like 'owner/name'")
+        if self.lora_repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", self.lora_repo):
+            raise ValueError("lora_repo must look like 'owner/name'")
         if not 1 <= self.tensor_parallel <= 8:
             raise ValueError("tensor_parallel must be between 1 and 8")
         if self.split_mode not in {"none", "layer", "row", "tensor"}:
@@ -88,6 +96,7 @@ class ModelSpec:
         spec.local_paths = [str(p) for p in (spec.local_paths or [])]
         spec.files = [str(f) for f in (spec.files or [])]
         spec.draft_files = [str(f) for f in (spec.draft_files or [])]
+        spec.lora_files = [str(f) for f in (spec.lora_files or [])]
         return spec.validate()
 
 
@@ -180,6 +189,13 @@ PRESETS: tuple[ModelSpec, ...] = (
         dtype="float16",
         max_model_len=102400,
         gpu_memory_utilization=0.98,
+        # pi coding-agent LoRA (RL-tuned for fewer output tokens / tool calls).
+        # Served as a selectable adapter, not merged: the kernel has ~3 GiB RAM,
+        # too little to load the 20 GB base for a merge. Requests select it by
+        # name (inkling-pi); the base stays available under the preset key.
+        lora_repo="harness-hub/Inkling-2-Mini-pi-adapted",
+        lora_files=["vllm/*"],
+        lora_name="inkling-pi",
         extra_args=[
             # True expert parallelism: the 128 experts are spread over both
             # cards inside each MoE layer, while TP handles attention/dense.
@@ -494,6 +510,14 @@ class Catalog:
     def draft_file(self, spec: ModelSpec, models_dir: Path) -> Path | None:
         return llamacpp_draft(self.draft_dir(spec, models_dir))
 
+    def lora_dir(self, spec: ModelSpec, models_dir: Path) -> Path:
+        """Where a configured LoRA adapter lands (its own subdirectory)."""
+        return self.download_dir(spec, models_dir) / "lora"
+
+    def lora_path(self, spec: ModelSpec, models_dir: Path) -> Path | None:
+        d = self.lora_dir(spec, models_dir)
+        return d if (d / "adapter_config.json").is_file() else None
+
     def cached(self, spec: ModelSpec, models_dir: Path) -> bool:
         return self.is_checkpoint(self.download_dir(spec, models_dir), spec)
 
@@ -707,6 +731,7 @@ def build_argv(
     python: str = sys.executable,
     state_dir: Path | str | None = None,
     draft: Path | str | None = None,
+    lora: Path | str | None = None,
 ) -> list[str]:
     if spec.engine == "llamacpp":
         return _llamacpp_argv(spec, source, port, state_dir, draft)
@@ -737,5 +762,13 @@ def build_argv(
         argv += ["--gpu-memory-utilization", f"{spec.gpu_memory_utilization:g}"]
     if spec.trust_remote_code:
         argv.append("--trust-remote-code")
+    if lora is not None and spec.lora_name:
+        argv += [
+            "--enable-lora",
+            "--max-lora-rank",
+            "32",
+            "--lora-modules",
+            f"{spec.lora_name}={lora}",
+        ]
     argv += list(spec.extra_args)
     return argv
