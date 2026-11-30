@@ -516,7 +516,12 @@ class Catalog:
 
     def lora_path(self, spec: ModelSpec, models_dir: Path) -> Path | None:
         d = self.lora_dir(spec, models_dir)
-        return d if (d / "adapter_config.json").is_file() else None
+        # snapshot_download preserves the repo path, so "vllm/*" lands in
+        # <lora>/vllm/; accept either layout.
+        for sub in (d, d / "vllm"):
+            if (sub / "adapter_config.json").is_file():
+                return sub
+        return None
 
     def cached(self, spec: ModelSpec, models_dir: Path) -> bool:
         return self.is_checkpoint(self.download_dir(spec, models_dir), spec)

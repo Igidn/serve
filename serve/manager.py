@@ -500,7 +500,7 @@ class ModelManager:
             on_progress or self._set_progress,
             repo=spec.lora_repo,
             patterns=spec.lora_files,
-            expected="adapter_config.json",
+            expected="vllm/adapter_config.json",
         )
 
     async def _stage_weights(self, spec: ModelSpec, local: Path) -> tuple[str, Path]:
