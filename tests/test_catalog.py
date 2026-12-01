@@ -150,10 +150,13 @@ def test_flint_preset_is_a_text_only_3bit_llamacpp(tmp_path) -> None:
     assert not spec.lora_repo and not spec.draft_repo
     # 3-bit is the largest quant that leaves KV room on two 16 GB T4s.
     assert spec.tensor_parallel == 2 and spec.max_model_len == 131072
+    # Tensor-split aggregates both cards' bandwidth for a single decode step.
+    assert spec.split_mode == "tensor"
 
     argv = build_argv(spec, str(weights), 8001, state_dir=state)
     assert argv[argv.index("--model") + 1] == str(weights / "flint-UD-Q3_K_XL.gguf")
     assert "--mmproj" not in argv
+    assert argv[argv.index("--split-mode") + 1] == "tensor"
     assert argv[argv.index("--tensor-split") + 1] == "1,1"
     assert argv[argv.index("--ctx-size") + 1] == "131072"
     assert "--jinja" in argv

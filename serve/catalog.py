@@ -176,6 +176,12 @@ PRESETS: tuple[ModelSpec, ...] = (
         size_gb=19.0,
         min_vram_gb=30.0,
         tensor_parallel=2,
+        # Tensor-split each weight across both cards so a single decode step
+        # reads at the combined 640 GB/s instead of one card's 320 GB/s. Safe
+        # here because there is no separate drafter (tensor split is fragile
+        # with one); tune via SERVE_SPLIT_MODE if the PCIe all-reduce overhead
+        # on Turing outweighs the extra bandwidth.
+        split_mode="tensor",
         dtype=None,
         max_model_len=131072,
         # Q3_K_XL is the imatrix 3-bit (~3.5 bpw) at 18.5 GB, the largest quant
@@ -191,12 +197,12 @@ PRESETS: tuple[ModelSpec, ...] = (
             "no vision, and the Inkling pi LoRA does not apply (Flint is already "
             "a coding-agent model). vLLM's Flint needs Blackwell (NVFP4) and "
             "cannot load a 3-bit GGUF, so this runs through llama.cpp. Q3_K_XL "
-            "is 18.5 GB, split layer-wise across both T4s (~9.3 GB each) and "
-            "leaving ~13 GB for KV; 35 of 49 layers use a 513-token sliding "
-            "window, so only 14 full-attention layers grow with context and a "
-            "128k window still fits. Chat template and tool calls come from the "
-            "GGUF metadata via --jinja; the KV cache is f16 (Turing has no "
-            "compiled quantised-K flash-attention kernel)."
+            "is 18.5 GB, tensor-split across both T4s (~9.3 GB each, combined "
+            "~640 GB/s for decode) and leaving ~13 GB for KV; 35 of 49 layers "
+            "use a 513-token sliding window, so only 14 full-attention layers "
+            "grow with context and a 128k window still fits. Chat template and "
+            "tool calls come from the GGUF metadata via --jinja; the KV cache "
+            "is f16 (Turing has no compiled quantised-K flash-attention kernel)."
         ),
     ),
     ModelSpec(
