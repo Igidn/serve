@@ -168,6 +168,38 @@ PRESETS: tuple[ModelSpec, ...] = (
         ),
     ),
     ModelSpec(
+        key="flint-40b-gguf",
+        label="Recursive Flint 40B-A2.5B (Q3_K_XL)",
+        repo="unsloth/flint-GGUF",
+        kind="chat",
+        engine="llamacpp",
+        size_gb=19.0,
+        min_vram_gb=30.0,
+        tensor_parallel=2,
+        dtype=None,
+        max_model_len=131072,
+        # Q3_K_XL is the imatrix 3-bit (~3.5 bpw) at 18.5 GB, the largest quant
+        # that leaves room for KV on two 16 GB T4s. unsloth ships the whole
+        # ladder in one repo, so pin the single file; IQ3_XXS (14.5 GB) is the
+        # smaller 3-bit if KV headroom is tight.
+        files=["flint-UD-Q3_K_XL.gguf"],
+        notes=(
+            "llama.cpp instead of vLLM. Flint is a 39.8B-total / ~2.5B-active "
+            "mixture-of-experts coding model with no looped core (49 real "
+            "layers: 2 dense + 47 MoE, 256 experts, 6 per token), so it decodes "
+            "faster than the looped Inkling at similar active size. Text only: "
+            "no vision, and the Inkling pi LoRA does not apply (Flint is already "
+            "a coding-agent model). vLLM's Flint needs Blackwell (NVFP4) and "
+            "cannot load a 3-bit GGUF, so this runs through llama.cpp. Q3_K_XL "
+            "is 18.5 GB, split layer-wise across both T4s (~9.3 GB each) and "
+            "leaving ~13 GB for KV; 35 of 49 layers use a 513-token sliding "
+            "window, so only 14 full-attention layers grow with context and a "
+            "128k window still fits. Chat template and tool calls come from the "
+            "GGUF metadata via --jinja; the KV cache is f16 (Turing has no "
+            "compiled quantised-K flash-attention kernel)."
+        ),
+    ),
+    ModelSpec(
         key="inkling-2-mini-vllm",
         label="Inkling 2 Mini (vLLM EP2, 2xT4)",
         repo="thinkingmachines/Inkling-2-Mini",

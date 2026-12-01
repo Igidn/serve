@@ -132,6 +132,33 @@ def test_llamacpp_command_uses_the_gguf_and_jinja(tmp_path) -> None:
     assert "--served-model-name" not in argv
 
 
+def test_flint_preset_is_a_text_only_3bit_llamacpp(tmp_path) -> None:
+    state = tmp_path / "serve-state"
+    binary = state / "runtime" / "llamacpp" / "b12318" / "build" / "bin" / "llama-server"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    (weights / "flint-UD-Q3_K_XL.gguf").write_bytes(b"x" * 64)
+
+    spec = next(s for s in PRESETS if s.key == "flint-40b-gguf")
+    # Text only: no multimodal projector, and the Inkling LoRA does not apply.
+    assert spec.kind == "chat" and spec.engine == "llamacpp"
+    assert spec.files == ["flint-UD-Q3_K_XL.gguf"]
+    assert not spec.lora_repo and not spec.draft_repo
+    # 3-bit is the largest quant that leaves KV room on two 16 GB T4s.
+    assert spec.tensor_parallel == 2 and spec.max_model_len == 131072
+
+    argv = build_argv(spec, str(weights), 8001, state_dir=state)
+    assert argv[argv.index("--model") + 1] == str(weights / "flint-UD-Q3_K_XL.gguf")
+    assert "--mmproj" not in argv
+    assert argv[argv.index("--tensor-split") + 1] == "1,1"
+    assert argv[argv.index("--ctx-size") + 1] == "131072"
+    assert "--jinja" in argv
+
+
 def test_llamacpp_command_loads_a_configured_drafter(tmp_path) -> None:
     state = tmp_path / "serve-state"
     binary = state / "runtime" / "llamacpp" / "b12318" / "build" / "bin" / "llama-server"
