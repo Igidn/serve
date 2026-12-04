@@ -343,7 +343,7 @@ PRESETS: tuple[ModelSpec, ...] = (
             "256-expert MoE, hybrid Gated-DeltaNet + sparse attention, vision, "
             "native 1M ctx) on 2xT4 through the pinned sm75 fork "
             "(Igidn/vllm @ a4e25412e8), selected with "
-            "SERVE_MODEL=qwen4-35b-a3b-vllm. The fork commit adds the "
+            "MODEL_KEY=qwen4-35b-a3b-vllm. The fork commit adds the "
             "Qwen4Moe->Qwen4Exp architecture alias and qwen4 parsers; it must "
             "be pushed to Igidn/vllm before the runtime can install it. This "
             "preset is a DRAFT: the GPTQ INT4 repo is a placeholder and the "
@@ -370,7 +370,7 @@ PRESETS: tuple[ModelSpec, ...] = (
         # with MTP (the head is its own file, not a drafter sharing output.weight).
         split_mode="tensor",
         dtype=None,
-        max_model_len=32768,
+        max_model_len=131072,
         files=[
             "Qwen4-35B-A3B-Q4_K_M.gguf",
             "mmproj-Qwen4-35B-A3B-BF16.gguf",
@@ -399,7 +399,7 @@ PRESETS: tuple[ModelSpec, ...] = (
             "Qwen4-35B-A3B (qwen4_moe: 35B MoE + ~20B PLE n-gram + 2B MTP, "
             "256 experts, hybrid Gated-DeltaNet + sparse attention, vision, "
             "native 1M ctx) via llama.cpp on 2xT4, selected with "
-            "SERVE_MODEL=qwen4-35b-a3b-gguf. Needs llama.cpp >= b12973 (Qwen4 "
+            "MODEL_KEY=qwen4-35b-a3b-gguf. Needs llama.cpp >= b12973 (Qwen4 "
             "support merged in ggml-org/llama.cpp#33626); the config default is "
             "bumped to b12973. Q4_K_M is 36 GB (incl. the 14 GB PLE table), "
             "tensor-split across both T4s; the PLE table is mmap'd and read on "
