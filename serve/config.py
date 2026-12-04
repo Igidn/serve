@@ -165,7 +165,7 @@ class Config:
             idle_timeout=_float("SERVE_IDLE_TIMEOUT", 600.0),
             vllm_version=_str("SERVE_VLLM_VERSION", "0.32.0"),
             omni_version=_str("SERVE_OMNI_VERSION", "0.32.0"),
-            llamacpp_build=_str("SERVE_LLAMACPP_BUILD", "b12318"),
+            llamacpp_build=_str("SERVE_LLAMACPP_BUILD", "b12973"),
             llamacpp_cuda=_str("SERVE_LLAMACPP_CUDA", "cuda-12.8"),
             vllm_source=_str("SERVE_VLLM_SOURCE", "") or None,
             vllm_precompiled_commit=_str(

@@ -282,6 +282,136 @@ PRESETS: tuple[ModelSpec, ...] = (
         ),
     ),
     ModelSpec(
+        key="qwen4-35b-a3b-vllm",
+        label="Qwen4 35B-A3B (GPTQ INT4, vLLM EP2, 2xT4)",
+        repo="Igidn/Qwen4-35B-A3B-GPTQ-Int4",
+        kind="chat",
+        engine="vllm",
+        # The pinned fork. sm75 (Turing) needs the Qwen4Moe->Qwen4Exp alias and
+        # the qwen4 parsers from commit a4e25412e8, on top of the Inkling sm75
+        # patches. Keep this at a full commit hash: the runtime compares the
+        # built wheel's +g<sha> against it. PUSH qwen4-sm75 to Igidn/vllm first.
+        engine_version=(
+            "git+https://github.com/Igidn/vllm.git@"
+            "a4e25412e805945a2f0e9f13fc1fe8f3afb6454d"
+        ),
+        # PLACEHOLDER repo: no T4-loadable GPTQ exists yet. Build it (MoE
+        # experts -> INT4 group 128, like the Qwen3.6 GPTQ) and push it here,
+        # or repoint `repo` at the published checkpoint. The full BF16 model is
+        # 113.6 GB; 4-bit experts + fp16 vision/MTP is ~22-24 GB, and the ~20B
+        # PLE n-gram table stays in the checkpoint files (engram disk_offload),
+        # so it does not fit Kaggle's 20 GB working disk: use /kaggle/tmp or
+        # attach it as a Kaggle Dataset (auto-detected under /kaggle/input).
+        size_gb=24.0,
+        min_vram_gb=30.0,
+        tensor_parallel=2,
+        dtype="float16",
+        # 1M is native, but 2xT4 cannot hold the KV for it; 32k is a safe
+        # starting window. Raise with SERVE_* once the GPTQ + sm75 port is
+        # measured on the node.
+        max_model_len=32768,
+        gpu_memory_utilization=0.9,
+        extra_args=[
+            # True expert parallelism: the 256 experts are spread over both
+            # cards inside each MoE layer; TP2 covers attention/dense.
+            "--enable-expert-parallel",
+            # Keep the ~20B n-gram (PLE) embedding in the checkpoint files and
+            # read each step's rows on the host instead of allocating the
+            # table. This is the "let the 20B n-gram stay on disk" path.
+            "--engram-config", '{"disk_offload": true}',
+            "--reasoning-parser", "qwen4",
+            "--tool-call-parser", "qwen4",
+            "--enable-auto-tool-choice",
+            # Native MTP drafter (2B, one layer). 3 draft tokens.
+            "--speculative-config",
+            '{"method":"mtp","num_speculative_tokens":3,'
+            '"index_share_for_mtp_iteration":true}',
+            # One agent gets a slot; small prefill chunk keeps the 16 GB cards
+            # from OOMing on a long prompt.
+            "--max-num-seqs", "4",
+            "--max-num-batched-tokens", "512",
+            # Vision is on (image + video). The encoder is small; cap images
+            # per prompt to bound activation memory.
+            "--limit-mm-per-prompt", '{"image": 4}',
+            # NOTE: the Blackwell flags from the upstream recipe are dropped on
+            # sm75: --kv-cache-dtype nvfp4 and
+            # --attention-config.indexer_kv_dtype fp8 need FP8/NVFP4 (sm100+).
+            # --disable-flashinfer-autotune is moot (no FlashInfer on Turing).
+        ],
+        notes=(
+            "Qwen4-35B-A3B (qwen4_moe: 35B main + ~20B PLE n-gram + 2B MTP, "
+            "256-expert MoE, hybrid Gated-DeltaNet + sparse attention, vision, "
+            "native 1M ctx) on 2xT4 through the pinned sm75 fork "
+            "(Igidn/vllm @ a4e25412e8), selected with "
+            "SERVE_MODEL=qwen4-35b-a3b-vllm. The fork commit adds the "
+            "Qwen4Moe->Qwen4Exp architecture alias and qwen4 parsers; it must "
+            "be pushed to Igidn/vllm before the runtime can install it. This "
+            "preset is a DRAFT: the GPTQ INT4 repo is a placeholder and the "
+            "qwen4_exp sm75 port is not done yet (the qwen4 path is "
+            "Blackwell-centric: FP8 QSA, NVFP4, SM100 kernels). Throughput "
+            "config: EP2 + TP2, MTP (3 draft tokens) on, PLE n-gram offloaded "
+            "to disk, fp16 KV, 32k context, vision on. See QWEN4_SM75_PLAN.md "
+            "for the staged port and GPTQ build."
+        ),
+    ),
+    ModelSpec(
+        key="qwen4-35b-a3b-gguf",
+        label="Qwen4 35B-A3B (Q4_K_M + MTP, 2xT4)",
+        repo="ggml-org/Qwen4-35B-A3B-GGUF",
+        kind="chat",
+        engine="llamacpp",
+        # 36.0 GB Q4_K_M + 0.9 GB mmproj + 1.29 GB MTP head. Does not fit the
+        # 20 GB working disk: use /kaggle/tmp or attach the repo as a Kaggle
+        # Dataset (auto-detected under /kaggle/input).
+        size_gb=38.2,
+        min_vram_gb=30.0,
+        tensor_parallel=2,
+        # Tensor-split each weight across both cards for decode bandwidth. Safe
+        # with MTP (the head is its own file, not a drafter sharing output.weight).
+        split_mode="tensor",
+        dtype=None,
+        max_model_len=32768,
+        files=[
+            "Qwen4-35B-A3B-Q4_K_M.gguf",
+            "mmproj-Qwen4-35B-A3B-BF16.gguf",
+        ],
+        # Native 1-layer MTP head, its own GGUF (loaded via --model-draft).
+        draft_repo="ggml-org/Qwen4-35B-A3B-GGUF",
+        draft_files=["mtp-Qwen4-35B-A3B-Q4_K_M.gguf"],
+        extra_args=[
+            "--spec-type", "draft-mtp",
+            # Short drafts verify in one target step on a constrained split.
+            "--spec-draft-n-max", "3",
+            # Keep the ~20B PLE n-gram table OFF the GPUs: mmap the file and
+            # read each step's rows on demand from disk (--lazy-mode on needs
+            # mmap). The table is ~14 GB at Q4_K_M (Q5_0), so it stays on disk
+            # rather than eating VRAM. To keep it in system RAM instead, drop
+            # `--lazy-mode on` and add `-ot per_layer_token_embd=CPU`.
+            "--load-mode", "mmap",
+            "--lazy-mode", "on",
+            # Thinking-mode sampling from the model card (reasoning_effort=high).
+            "--temp", "1.0",
+            "--top-p", "0.95",
+            "--top-k", "20",
+            "--min-p", "0.0",
+        ],
+        notes=(
+            "Qwen4-35B-A3B (qwen4_moe: 35B MoE + ~20B PLE n-gram + 2B MTP, "
+            "256 experts, hybrid Gated-DeltaNet + sparse attention, vision, "
+            "native 1M ctx) via llama.cpp on 2xT4, selected with "
+            "SERVE_MODEL=qwen4-35b-a3b-gguf. Needs llama.cpp >= b12973 (Qwen4 "
+            "support merged in ggml-org/llama.cpp#33626); the config default is "
+            "bumped to b12973. Q4_K_M is 36 GB (incl. the 14 GB PLE table), "
+            "tensor-split across both T4s; the PLE table is mmap'd and read on "
+            "demand (--lazy-mode on) so it stays on disk, not VRAM. MTP (3 draft "
+            "tokens) is on via the separate mtp-Q4_K_M head. Vision via mmproj. "
+            "Chat template/tool calls come from the GGUF metadata via --jinja; "
+            "reasoning is deepseek-style <think>. 36 GB does not fit the 20 GB "
+            "working disk: use /kaggle/tmp or attach a Kaggle Dataset. The "
+            "tensor-split + lazy-mmap combo is experimental: validate on the node."
+        ),
+    ),
+    ModelSpec(
         key="qwen3.8-27b-ngram",
         label="Qwen3.8 27B Uncensored (IQ3_M + n-gram tensor)",
         repo="dancinlab/Qwen3.8-27B-Uncensored-GGUF",
