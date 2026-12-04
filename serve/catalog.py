@@ -382,13 +382,20 @@ PRESETS: tuple[ModelSpec, ...] = (
             "--spec-type", "draft-mtp",
             # Short drafts verify in one target step on a constrained split.
             "--spec-draft-n-max", "3",
-            # Keep the ~20B PLE n-gram table OFF the GPUs: mmap the file and
-            # read each step's rows on demand from disk (--lazy-mode on needs
-            # mmap). The table is ~14 GB at Q4_K_M (Q5_0), so it stays on disk
-            # rather than eating VRAM. To keep it in system RAM instead, drop
-            # `--lazy-mode on` and add `-ot per_layer_token_embd=CPU`.
-            "--load-mode", "mmap",
-            "--lazy-mode", "on",
+            # Keep the ~20B PLE n-gram table in system RAM, NOT on disk and NOT
+            # in VRAM. The Q4_K_M table is ~14 GB (Q5_0) and the node has ~24 GiB
+            # RAM free. Disk-backed (--lazy-mode) made prefill do ~16 scattered
+            # row reads per token against a 14 GB file, so prefill was latency-
+            # bound on random I/O; RAM removes that and is the single biggest
+            # prefill win. (Drop this to put the table back on disk.)
+            "-ot", "per_layer_token_embd=CPU",
+            # Flash attention for the QSA layers (f16 KV): faster prefill and
+            # decode attention. Needs f16 KV, which the preset already uses.
+            "-fa", "on",
+            # Larger prefill micro-batch: more tokens per forward pass, better
+            # T4 utilization. 512 is the default; 1024 roughly halves prefill
+            # passes. Lower it if VRAM gets tight at 128k.
+            "-ub", "1024",
             # Thinking-mode sampling from the model card (reasoning_effort=high).
             "--temp", "1.0",
             "--top-p", "0.95",
@@ -402,13 +409,16 @@ PRESETS: tuple[ModelSpec, ...] = (
             "MODEL_KEY=qwen4-35b-a3b-gguf. Needs llama.cpp >= b12973 (Qwen4 "
             "support merged in ggml-org/llama.cpp#33626); the config default is "
             "bumped to b12973. Q4_K_M is 36 GB (incl. the 14 GB PLE table), "
-            "tensor-split across both T4s; the PLE table is mmap'd and read on "
-            "demand (--lazy-mode on) so it stays on disk, not VRAM. MTP (3 draft "
-            "tokens) is on via the separate mtp-Q4_K_M head. Vision via mmproj. "
-            "Chat template/tool calls come from the GGUF metadata via --jinja; "
-            "reasoning is deepseek-style <think>. 36 GB does not fit the 20 GB "
-            "working disk: use /kaggle/tmp or attach a Kaggle Dataset. The "
-            "tensor-split + lazy-mmap combo is experimental: validate on the node."
+            "tensor-split across both T4s; the PLE table is kept in system RAM "
+            "(-ot per_layer_token_embd=CPU) rather than disk, because disk-backed "
+            "lazy reads made prefill latency-bound (one random read per token). "
+            "Flash attention (-fa on) and a 1024 prefill ubatch speed prefill "
+            "further. MTP (3 draft tokens) is on via the separate mtp-Q4_K_M "
+            "head. Vision via mmproj. Chat template/tool calls come from the GGUF "
+            "metadata via --jinja; reasoning is deepseek-style <think>. 36 GB "
+            "does not fit the 20 GB working disk: use /kaggle/tmp or attach a "
+            "Kaggle Dataset. The tensor-split + PLE-in-RAM combo is experimental: "
+            "validate on the node (watch the ~14 GB RAM bump)."
         ),
     ),
     ModelSpec(
