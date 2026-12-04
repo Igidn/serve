@@ -370,7 +370,7 @@ PRESETS: tuple[ModelSpec, ...] = (
         # with MTP (the head is its own file, not a drafter sharing output.weight).
         split_mode="tensor",
         dtype=None,
-        max_model_len=131072,
+        max_model_len=32768,
         files=[
             "Qwen4-35B-A3B-Q4_K_M.gguf",
             "mmproj-Qwen4-35B-A3B-BF16.gguf",
@@ -382,21 +382,10 @@ PRESETS: tuple[ModelSpec, ...] = (
             "--spec-type", "draft-mtp",
             # Short drafts verify in one target step on a constrained split.
             "--spec-draft-n-max", "3",
-            # Keep the ~20B PLE n-gram table in system RAM, NOT on disk and NOT
-            # in VRAM. The Q4_K_M table is ~14 GB (Q5_0) and the node has ~24 GiB
-            # RAM free. Disk-backed (--lazy-mode) made prefill do ~16 scattered
-            # row reads per token against a 14 GB file, so prefill was latency-
-            # bound on random I/O; RAM removes that and is the single biggest
-            # prefill win. (Drop this to put the table back on disk.)
-            "-ot", "per_layer_token_embd=CPU",
-            # Flash attention for the QSA layers (f16 KV): faster prefill and
-            # decode attention. Needs f16 KV, which the preset already uses.
-            "-fa", "on",
-            # Larger prefill micro-batch: more tokens per forward pass, better
-            # T4 utilization. 512 is the default; 1024 roughly halves prefill
-            # passes. Lower it if VRAM gets tight at 128k.
-            "-ub", "1024",
             # Thinking-mode sampling from the model card (reasoning_effort=high).
+            # Prefill/VRAM knobs are env-toggleable (SERVE_PLE, SERVE_FA,
+            # SERVE_UBATCH, SERVE_THREADS, SERVE_CTX) so they can be A/B'd from
+            # Kaggle Secrets without a code change; defaults are the stable ones.
             "--temp", "1.0",
             "--top-p", "0.95",
             "--top-k", "20",
@@ -409,16 +398,15 @@ PRESETS: tuple[ModelSpec, ...] = (
             "MODEL_KEY=qwen4-35b-a3b-gguf. Needs llama.cpp >= b12973 (Qwen4 "
             "support merged in ggml-org/llama.cpp#33626); the config default is "
             "bumped to b12973. Q4_K_M is 36 GB (incl. the 14 GB PLE table), "
-            "tensor-split across both T4s; the PLE table is kept in system RAM "
-            "(-ot per_layer_token_embd=CPU) rather than disk, because disk-backed "
-            "lazy reads made prefill latency-bound (one random read per token). "
-            "Flash attention (-fa on) and a 1024 prefill ubatch speed prefill "
-            "further. MTP (3 draft tokens) is on via the separate mtp-Q4_K_M "
-            "head. Vision via mmproj. Chat template/tool calls come from the GGUF "
-            "metadata via --jinja; reasoning is deepseek-style <think>. 36 GB "
-            "does not fit the 20 GB working disk: use /kaggle/tmp or attach a "
-            "Kaggle Dataset. The tensor-split + PLE-in-RAM combo is experimental: "
-            "validate on the node (watch the ~14 GB RAM bump)."
+            "tensor-split across both T4s. The PLE table defaults to disk "
+            "(mmap + --lazy-mode on) for stability; set Kaggle Secret SERVE_PLE=cpu "
+            "to pin it in RAM (~14 GB) for faster prefill. Other prefill/VRAM "
+            "knobs are env-toggleable: SERVE_FA=on (flash attn), SERVE_UBATCH=1024, "
+            "SERVE_THREADS, SERVE_CTX=131072. MTP (3 draft tokens) is on via the "
+            "separate mtp-Q4_K_M head. Vision via mmproj. Chat template/tool calls "
+            "come from the GGUF metadata via --jinja; reasoning is deepseek-style "
+            "<think>. 36 GB does not fit the 20 GB working disk: use /kaggle/tmp or "
+            "attach a Kaggle Dataset."
         ),
     ),
     ModelSpec(
@@ -830,7 +818,29 @@ _SPEC_ENV = {
     "SERVE_SPEC_DRAFT_DEVICE": "--spec-draft-device",
     "SERVE_SPLIT_MODE": "--split-mode",
     "SERVE_TENSOR_SPLIT": "--tensor-split",
+    # Prefill/throughput knobs (all optional; unset = llama.cpp default):
+    #   SERVE_FA=on        flash attention for the QSA layers (f16 KV)
+    #   SERVE_UBATCH=1024  prefill micro-batch (default 512)
+    #   SERVE_THREADS=8    CPU threads (PLE dequant on the host)
+    #   SERVE_CTX=131072   override --ctx-size (preset max_model_len)
+    "SERVE_FA": "-fa",
+    "SERVE_UBATCH": "-ub",
+    "SERVE_THREADS": "-t",
+    "SERVE_CTX": "--ctx-size",
 }
+
+# Where the ~20B PLE n-gram table lives. "disk" (default) mmaps it and reads
+# rows on demand (--lazy-mode on) — stable, low RAM, but prefill does a random
+# read per token. "cpu" pins it in system RAM (-ot ...=CPU) — faster prefill,
+# +~14 GB RAM. The kernel crashed at load with "cpu" on the 2xT4 node, so the
+# default stays "disk"; flip to "cpu" via Kaggle Secret SERVE_PLE=cpu to A/B.
+def _apply_ple_env(argv: list[str]) -> list[str]:
+    mode = (os.environ.get("SERVE_PLE") or "disk").strip().lower()
+    if mode == "cpu":
+        argv += ["-ot", "per_layer_token_embd=CPU"]
+    else:
+        argv += ["--load-mode", "mmap", "--lazy-mode", "on"]
+    return argv
 
 
 def _apply_spec_env(argv: list[str]) -> list[str]:
@@ -904,7 +914,7 @@ def _llamacpp_argv(
             )
         argv += ["--model-draft", str(draft_path)]
     argv += list(spec.extra_args)
-    return _apply_spec_env(argv)
+    return _apply_ple_env(_apply_spec_env(argv))
 
 
 def build_argv(
